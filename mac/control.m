@@ -1,6 +1,7 @@
 // The menu bar icon. Its menu turns the display on and off (subdisplay.sh start / stop).
 // The display itself runs in a second instance of this app, started with --serial.
 #import "control.h"
+#import "resolution.h"
 #import "run.h"
 #import "touch.h"
 #import <sys/sysctl.h>
@@ -54,6 +55,7 @@ NSImage *barIcon(BOOL on) {
   [m removeAllItems]; [m addItemWithTitle:[self state] action:nil keyEquivalent:@""].enabled = NO; [m addItem:NSMenuItem.separatorItem];
   NSMenuItem *t = [m addItemWithTitle:running(YES) ? @"拡張画面をオフにする" : @"拡張画面をオンにする" action:@selector(toggle) keyEquivalent:@""]; t.target = self; t.enabled = !_busy; _toggle = t;
   [self showDevices]; [self findDevices];
+  [self addResolutions];
   BOOL touch = [NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY], can = AXIsProcessTrusted();
   NSMenuItem *u = [m addItemWithTitle:touch && !can ? @"タッチ操作(許可が必要です)…" : @"タッチ操作" action:@selector(toggleTouch) keyEquivalent:@""]; u.target = self; u.state = touch && can ? NSControlStateValueOn : NSControlStateValueOff;
   [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"アプリを終了" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
@@ -71,6 +73,39 @@ NSImage *barIcon(BOOL on) {
     NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:[names countForObject:f[1]] > 1 ? [NSString stringWithFormat:@"%@(%@)", f[1], f[0]] : f[1] action:@selector(useDevice:) keyEquivalent:@""];
     i.target = self; i.representedObject = f[0]; i.indentationLevel = 1; i.state = [f[2] isEqual:@"*"]; i.enabled = !_busy && !running(YES); [m insertItem:i atIndex:++at];
   }
+}
+
+// Like "Larger Text … More Space" in the Mac's Display settings. While the display is on this is its present size, however it was
+// chosen. While it is off, the choice is for the next start of the checked device and holds for both orientations.
+- (NSString *)deviceForResolution {
+  if (!running(YES)) for (NSString *l in [_devices componentsSeparatedByString:@"\n"]) { NSArray *f = [l componentsSeparatedByString:@"\t"]; if (f.count == 3 && [f[2] isEqual:@"*"]) return f[0]; }
+  return [NSUserDefaults.standardUserDefaults stringForKey:SHOWN_KEY];
+}
+- (void)addResolutions {
+  NSMenuItem *top = [_item.menu addItemWithTitle:@"解像度" action:nil keyEquivalent:@""]; NSMenu *m = [NSMenu new]; m.autoenablesItems = NO; top.submenu = m;
+  NSString *serial = [self deviceForResolution], *screen = serial ? [NSUserDefaults.standardUserDefaults stringForKey:screenKey(serial)] : nil; int w = 0, h = 0;
+  if (!screen || sscanf(screen.UTF8String, "%dx%d", &w, &h) != 2 || w < 1 || h < 1) { [m addItemWithTitle:@"この端末で一度オンにすると選べます" action:nil keyEquivalent:@""].enabled = NO; return; }
+  NSUInteger std = 0, i = 0; NSArray<NSValue *> *all = resolutions(w, h, &std); int nw = all[std].sizeValue.width, nh = all[std].sizeValue.height; BOOL found = NO;
+  NSString *saved = savedMode(serial, w, h); if (saved) sscanf(saved.UTF8String, "%dx%d", &nw, &nh);
+  if (running(YES)) {
+    CGDirectDisplayID ids[32]; uint32_t n = 0; CGGetOnlineDisplayList(32, ids, &n);
+    for (uint32_t k = 0; k < n; k++) if (CGDisplayVendorNumber(ids[k]) == VENDOR) { CGDisplayModeRef c = CGDisplayCopyDisplayMode(ids[k]); if (c) { nw = (int)CGDisplayModeGetWidth(c); nh = (int)CGDisplayModeGetHeight(c); CGDisplayModeRelease(c); } }
+  }
+  for (NSValue *v in all) {
+    NSSize z = v.sizeValue; NSString *size = [NSString stringWithFormat:@"%.0f × %.0f", z.width, z.height], *name = i == std ? @"標準" : i == 0 ? @"文字を拡大" : i == all.count - 1 ? @"スペースを拡大" : nil;
+    NSMenuItem *t = [m addItemWithTitle:name ? [NSString stringWithFormat:@"%@(%@)", size, name] : size action:@selector(useResolution:) keyEquivalent:@""];
+    t.target = self; t.enabled = !_busy; t.representedObject = @[serial, @(w), @(h), @(i++)]; if (z.width == nw && z.height == nh) { found = YES; t.state = NSControlStateValueOn; }
+  }
+  if (!found) { NSMenuItem *t = [m addItemWithTitle:[NSString stringWithFormat:@"%d × %d(そのほか)", nw, nh] action:nil keyEquivalent:@""]; t.enabled = NO; t.state = NSControlStateValueOn; }
+}
+- (void)useResolution:(NSMenuItem *)i {
+  NSArray *o = i.representedObject; int w = [o[1] intValue], h = [o[2] intValue]; NSUInteger at = [o[3] unsignedIntegerValue]; BOOL on = running(YES);
+  for (int turned = 0; turned <= !on; turned++) {
+    int sw = turned ? h : w, sh = turned ? w : h; NSSize z = resolutions(sw, sh, NULL)[at].sizeValue;
+    [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithFormat:@"%.0fx%.0f", z.width, z.height] forKey:modeKey(o[0], sw, sh)];
+  }
+  [NSUserDefaults.standardUserDefaults synchronize];  // the display reads it in another process
+  if (on) [NSDistributedNotificationCenter.defaultCenter postNotificationName:RESOLUTION_CHANGED object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)useDevice:(NSMenuItem *)i { [self script:@[@"use", i.representedObject] then:^(int st, NSString *out) { [self findDevices]; }]; }
 - (void)toggle { if (!_busy && !_ending) [self run:!running(YES) then:^(int st, NSString *out) { [self report:st output:out]; }]; }

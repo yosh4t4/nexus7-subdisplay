@@ -24,9 +24,23 @@ An Android tablet or foldable connected by USB becomes a second macOS display, m
 
 1. Connect the device and run `./subdisplay.sh build`, `./subdisplay.sh install`, then `./subdisplay.sh start`. The Android app is installed automatically.
 2. macOS asks for permission. Turn on **SubDisplay for Android** under System Settings → Privacy & Security → Screen & System Audio Recording.
-3. Run `./subdisplay.sh start` again. The device now appears under its model name in System Settings → Displays, where you can change its position and resolution.
+3. Run `./subdisplay.sh start` again. The device now appears under its model name in System Settings → Displays, where you can change its position. The resolution can be changed there or [in the menu](#resolution).
 
 `./subdisplay.sh install` moves the built app, **SubDisplay for Android**, to the Applications folder. It contains the start script and the Android app, so it works without this folder (`adb` from the Android SDK is still needed). Opening it puts an icon in the menu bar; there is no window. Its menu turns the display and [touch input](#touch) on and off, shows the frame rate and latency, and quits the app, which also turns the display off. The tablet in the icon is filled while the display is on.
+
+### Resolution
+
+**解像度** (resolution) in the menu bar menu offers up to five steps, from larger text to more space, like the Mac's own Display settings. The current one is checked. For example:
+
+| Screen | Larger text | | Standard | | More space |
+|---|---|---|---|---|---|
+| Nexus 7 (1920×1200) | 960×600 | 1096×686 | 1280×800 | 1536×960 | 1920×1200 |
+| Pixel 10 (2424×1080) | 1212×540 | 1384×616 | 1616×720 | 1938×864 | 2424×1080 |
+
+- While the display is on, a choice takes effect at once. While it is off, it is used from the next start, for both portrait and landscape. A device must have been used once before its steps can be shown.
+- The choice is remembered for each device, orientation and, on a foldable, screen. Changes made in System Settings are remembered the same way and show up in the menu.
+- Small screens have fewer steps, because sizes too small for the Mac's windows are left out. The largest step is the screen's own pixels.
+- This changes how much fits on the display, not the size of the picture sent to the device (`--scale`), so the speed stays the same.
 
 ### Touch
 
@@ -169,12 +183,27 @@ USBでつないだAndroidのタブレットやフォルダブルを、macOSの2�
 - **拡張画面をオン/オフにする:** オンにすると、そのときの端末の向きで始まります。オンの間は、アイコンのタブレットが塗りつぶしになります。
 - **端末を選ぶ:** 同時に使えるのは1台です。複数つながっているときは、「拡張画面をオンにする」の下に端末の一覧が出るので、使う1台にチェックを付けます。
 - **タッチ操作:** タブレットのタッチでMacを操作できるようにします([タッチ操作](#タッチ操作))。最初はオフです。
+- **解像度を変える:** 「解像度」から、「文字を拡大」〜「スペースを拡大」の最大5段階で選べます([解像度](#解像度))。
 - **状態の表示:** オンの間は、フレームレートと遅延を確認できます。
 - **アプリを終了:** 拡張画面がオンのときは、切ってから終了します。
 - 向きは起動時に決まり、使用中は固定されます。変えるときは、いったん切ってから入れ直します。平らに置いて起動したときは、そのときの画面の向きになります。アプリからの向きの指定を受け付けない大画面の端末では、使用中も端末の向きに従います。
 - ターミナルからの操作とも、状態がそろいます。
 - 起動用のスクリプトとタブレット用のアプリも中に入っているので、このフォルダがなくても動きます(Android SDKの `adb` は必要です)。
 - ログは `~/Library/Application Support/SubDisplay for Android/subdisplay.log` です。
+
+### 解像度
+
+メニューの「解像度」で選びます。今の段階にチェックが付きます。例:
+
+| 画面 | 文字を拡大 | | 標準 | | スペースを拡大 |
+|---|---|---|---|---|---|
+| Nexus 7(1920×1200) | 960×600 | 1096×686 | 1280×800 | 1536×960 | 1920×1200 |
+| Pixel 10(2424×1080) | 1212×540 | 1384×616 | 1616×720 | 1938×864 | 2424×1080 |
+
+- 拡張画面がオンのときは、選ぶとすぐに変わります。オフのときは次回から、縦横どちらの向きにも使います。段階が出るのは、その端末で一度オンにした後です。
+- 端末と向きごとに記憶します。フォルダブルでは、外側と内側の画面も別々です。「システム設定 → ディスプレイ」で変えたときも同じように記憶し、メニューに反映します。
+- 小さい画面では、Macのウインドウに狭すぎる段階を省くため、数が減ります。いちばん広い段階は、端末の画面の画素数と同じです。
+- 変わるのは画面に入る量で、端末に送る映像の大きさ(`--scale`)は変わりません。そのため、速度は同じです。
 
 ### タッチ操作
 
@@ -212,7 +241,7 @@ tccutil reset Accessibility local.subdisplay
 | アプリフォルダに入れる | `./subdisplay.sh install`(入っているときは置き換え。以後はこちらが使われます) |
 
 - 初回は「システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音」で **SubDisplay for Android** をオンにします。
-- 画面の位置と解像度は「システム設定 → ディスプレイ」の、端末の機種名の画面で変えられます。初期値は画面の大きさから決まり(Nexus 7の横表示なら1280×800)、変更は画面サイズごとに記憶します。
+- 画面の位置は「システム設定 → ディスプレイ」の、端末の機種名の画面で変えられます。解像度はそこでも[メニュー](#解像度)でも変えられます。
 - 終了すると仮想ディスプレイと `adb forward` は消えます。Mac側を強制終了したときは `stop` で転送設定を消してください。
 - `build` でMac側を作り直した後は、[許可が効かなくなったとき](#許可が効かなくなったとき)の手順が必要です。
 - Androidアプリを変更したときは、`android/AndroidManifest.xml` の `versionCode` と `subdisplay.sh` の `APK_VERSION` を一緒に上げてください。次の `start` で端末のアプリが更新されます。

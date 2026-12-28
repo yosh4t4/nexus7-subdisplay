@@ -11,6 +11,7 @@
 #import "CGVirtualDisplay.h"
 #import "h264_poc.h"
 #import "control.h"
+#import "resolution.h"
 #import "run.h"
 #import "touch.h"
 
@@ -44,7 +45,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   NSString *_adb, *_serial; BOOL _pattern, _portrait; int _tiles, _outW, _outH, _fps, _mbps, _maxInflight, _screenW, _screenH; NSString *_mode, *_model;
   CGVirtualDisplay *_vd; SCStream *_stream;
   dispatch_queue_t _work, _send; dispatch_source_t _pingTimer, _patTimer; NSMutableArray *_signals;
-  int _modeGen, _hidden, _calm; NSString *_shown; uint64_t _modeT0; int _fd, _port; BOOL _live; atomic_bool _quitting; atomic_int _epoch; atomic_bool _closed;
+  int _modeGen, _capGen, _hidden, _calm; NSString *_shown; uint64_t _modeT0; int _fd, _port; BOOL _live; atomic_bool _quitting; atomic_int _epoch; atomic_bool _closed;
   H264Ctx _ctx[2]; BOOL _noPoc; VTCompressionSessionRef _enc[2]; CVPixelBufferPoolRef _pool;
   CVPixelBufferRef _pending, _last; uint64_t _pendingCap, _lastSent; int _refine; BOOL _needKey;
   uint32_t _seq, _acked; Trace _tr[RING];
@@ -90,6 +91,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
     CGRequestScreenCaptureAccess(); dispatch_after(dispatch_time(0, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self quit:@"needs screen recording permission"]; }); return;
   }
   openControl();
+  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(chosen) name:RESOLUTION_CHANGED object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [self connectLoop]; });
 }
 // Opening the app while the display is on may reach this instance.
@@ -102,7 +104,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   if (_quitting) return NO;
   w &= ~3; h &= ~3; if (w < 320 || h < 320 || w > 8192 || h > 8192) { say(@"unusable screen size %dx%d", w, h); return NO; }
   if (_vd && w == _screenW && h == _screenH) return YES;
-  SCStream *old = _stream; _stream = nil; [old stopCaptureWithCompletionHandler:^(NSError *e) {}];
+  _capGen++; SCStream *old = _stream; _stream = nil; [old stopCaptureWithCompletionHandler:^(NSError *e) {}];
   int t = [self arg:@"--tiles" def:nil].intValue; double scale = MAX(.25, MIN(1, [self arg:@"--scale" def:@"1"].doubleValue));
   dispatch_sync(_work, ^{
     self->_screenW = w; self->_screenH = h; self->_portrait = h > w; self->_tiles = t == 1 || t == 2 ? t : tiles == 1 ? 1 : 2;
@@ -113,7 +115,9 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   });
   _shown = nil; _hidden = _calm = 0;  // changes from here on are not the user's
   CGVirtualDisplaySettings *s = [NSClassFromString(@"CGVirtualDisplaySettings") new]; s.hiDPI = 1; NSMutableArray *modes = [NSMutableArray new];
-  for (NSValue *v in [self sizes]) [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:v.sizeValue.width height:v.sizeValue.height refreshRate:60]];
+  NSUserDefaults *u = NSUserDefaults.standardUserDefaults; [u setObject:_serial forKey:SHOWN_KEY]; [u setObject:[NSString stringWithFormat:@"%dx%d", w, h] forKey:screenKey(_serial)];  // for the menu
+  NSUInteger std = 0; NSMutableArray<NSValue *> *sizes = [resolutions(w, h, &std) mutableCopy]; NSValue *first = sizes[std]; [sizes removeObjectAtIndex:std]; [sizes insertObject:first atIndex:0];
+  for (NSValue *v in sizes) [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:v.sizeValue.width height:v.sizeValue.height refreshRate:60]];
   s.modes = modes; BOOL ok = _vd && [_vd applySettings:s];
   if (!ok) { _vd = nil; ok = [self makeDisplay:dpi] && [_vd applySettings:s] && _vd.displayID; }
   if (!ok) { _vd = nil; say(@"virtual display failed"); return NO; }
@@ -128,26 +132,20 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   d.queue = dispatch_get_main_queue(); d.name = _model.length ? _model : @"Android"; d.maxPixelsWide = d.maxPixelsHigh = MAX(5120, 2 * MAX(_screenW, _screenH));  // room for the other side of a foldable
   dpi = dpi >= 60 && dpi <= 800 ? dpi : 200; d.sizeInMillimeters = CGSizeMake(_screenW * 25.4 / dpi, _screenH * 25.4 / dpi);
   // macOS remembers the position by these numbers: one set for each device and orientation.
-  d.vendorID = 0x4c81; d.productID = 0x1000 | (id32 >> 16 & 0x7fe) | _portrait; d.serialNum = id32;
+  d.vendorID = VENDOR; d.productID = 0x1000 | (id32 >> 16 & 0x7fe) | _portrait; d.serialNum = id32;
   d.terminationHandler = ^(id a, id b) { say(@"virtual display terminated by the system"); };
   _vd = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d]; return _vd != nil;
 }
-// The sizes to choose from, in points. The first is the default: sharp text (2 pixels per point) unless little would fit.
-- (NSArray<NSValue *> *)sizes {
-  NSMutableArray *all = [NSMutableArray new]; double div[] = {2, 1.5, 1}; BOOL first = NO;
-  for (int i = 0; i < 3; i++) {
-    NSSize z = NSMakeSize((int)lround(_screenW / div[i]) & ~1, (int)lround(_screenH / div[i]) & ~1); double lng = MAX(z.width, z.height), sht = MIN(z.width, z.height);
-    NSValue *v = [NSValue valueWithSize:z];
-    if (lng >= 1100 && sht >= 600 && !first) { first = YES; [all insertObject:v atIndex:0]; } else if (lng >= 900 || div[i] == 1) [all addObject:v];
-  }
-  return all;
-}
-// The resolution is remembered here for each screen size; macOS loses it when switching between them.
-- (NSString *)modeKey { return [NSString stringWithFormat:@"mode %dx%d", _screenW, _screenH]; }
 - (NSString *)currentMode {  // "points wide x points high x pixels wide"
   CGDisplayModeRef m = CGDisplayCopyDisplayMode(_vd.displayID); if (!m) return nil;
   NSString *s = [NSString stringWithFormat:@"%zux%zux%zu", CGDisplayModeGetWidth(m), CGDisplayModeGetHeight(m), CGDisplayModeGetPixelWidth(m)]; CGDisplayModeRelease(m); return s;
 }
+// The resolution is remembered for each device and screen size, which includes the orientation; macOS loses it when switching between them.
+- (NSString *)wantedMode {
+  NSUInteger std = 0; NSSize z = resolutions(_screenW, _screenH, &std)[std].sizeValue;
+  return _mode ?: savedMode(_serial, _screenW, _screenH) ?: [NSString stringWithFormat:@"%.0fx%.0f", z.width, z.height];
+}
+- (void)remember { [NSUserDefaults.standardUserDefaults setObject:_shown forKey:modeKey(_serial, _screenW, _screenH)]; }
 - (void)applyMode:(NSString *)want {
   NSArray *p = [want componentsSeparatedByString:@"x"]; size_t w = [p[0] intValue], h = p.count > 1 ? [p[1] intValue] : 0; BOOL ok = NO;
   size_t px = p.count > 2 ? [p[2] intValue] : w < _screenW ? 2 * w : w;
@@ -172,11 +170,16 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
 - (void)pickMode {
   if (!_vd || _quitting) return;
   if (![self showHidden]) { int gen = _modeGen; dispatch_after(dispatch_time(0, NSEC_PER_SEC * 7 / 10), dispatch_get_main_queue(), ^{ if (gen == self->_modeGen) [self pickMode]; }); return; }
-  NSSize z = [self sizes][0].sizeValue;
-  NSString *want = _mode ?: [NSUserDefaults.standardUserDefaults stringForKey:[self modeKey]] ?: [NSString stringWithFormat:@"%.0fx%.0f", z.width, z.height];
-  [self applyMode:want]; _shown = [self currentMode]; _modeT0 = nowNs();
+  [self applyMode:[self wantedMode]]; _shown = [self currentMode]; _modeT0 = nowNs();
   static BOOL watching; if (!watching) { watching = YES; CGDisplayRegisterReconfigurationCallback(reconfigured, (__bridge void *)self); }
-  if (!_pattern) [self startCapture:0];
+  [self recapture];
+}
+// The user picked another resolution in the menu. Before the first pickMode there is nothing to do: it reads the choice itself.
+- (void)chosen {
+  if (!_vd || !_shown || _quitting) return;
+  _mode = nil; NSString *want = [self wantedMode]; if ([_shown isEqual:want]) return;
+  [self applyMode:want]; _shown = [self currentMode]; _modeT0 = nowNs(); [self remember];  // what it is now, also if that failed
+  int gen = ++_capGen; dispatch_after(dispatch_time(0, NSEC_PER_SEC * 3 / 10), dispatch_get_main_queue(), ^{ if (gen == self->_capGen) [self recapture]; });  // once the display has settled
 }
 // The user picked another resolution in Display settings: remember it and restart the capture at the new size.
 static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, void *u) {
@@ -185,18 +188,21 @@ static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, voi
   dispatch_after(dispatch_time(0, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     if (gen != a->_modeGen || !a->_vd || !a->_shown || a->_quitting) return; NSString *now = [a currentMode]; if (!now || [now isEqual:a->_shown]) return;
     if (nowNs() - a->_modeT0 < 4 * NSEC_PER_SEC) { [a applyMode:a->_shown]; return; }  // macOS restoring something older, not the user
-    a->_shown = now; [NSUserDefaults.standardUserDefaults setObject:now forKey:[a modeKey]]; say(@"display is now %@", now); if (a->_pattern) return;
-    SCStream *old = a->_stream; a->_stream = nil; [old stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_async(dispatch_get_main_queue(), ^{ [a startCapture:0]; }); }];
+    a->_shown = now; [a remember]; say(@"display is now %@", now); [a recapture];
   });
 }
 
 #pragma mark capture
-- (void)startCapture:(int)attempt {
+- (void)recapture {  // at the display's present size; a newer call replaces one still under way
+  if (_pattern) return; int gen = ++_capGen; SCStream *old = _stream; _stream = nil; if (!old) { [self startCapture:0 gen:gen]; return; }
+  [old stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_async(dispatch_get_main_queue(), ^{ [self startCapture:0 gen:gen]; }); }];
+}
+- (void)startCapture:(int)attempt gen:(int)gen {
   [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *c, NSError *e) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (!self->_vd || self->_quitting) return;
+      if (!self->_vd || self->_quitting || gen != self->_capGen) return;
       SCDisplay *disp = nil; for (SCDisplay *d in c.displays) if (d.displayID == self->_vd.displayID) disp = d;
-      if (!disp) { if (attempt < 20) dispatch_after(dispatch_time(0, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ [self startCapture:attempt + 1]; });
+      if (!disp) { if (attempt < 20) dispatch_after(dispatch_time(0, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ [self startCapture:attempt + 1 gen:gen]; });
         else { say(@"capture: display not found %@", e); [self quit:@"capture failed"]; } return; }
       SCStreamConfiguration *cfg = [SCStreamConfiguration new];
       cfg.width = self->_outW; cfg.height = self->_outH; cfg.scalesToFit = YES; cfg.preservesAspectRatio = NO; cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
@@ -206,7 +212,7 @@ static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, voi
       self->_stream = [[SCStream alloc] initWithFilter:f configuration:cfg delegate:self]; NSError *err = nil;
       [self->_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:self->_work error:&err];
       [self->_stream startCaptureWithCompletionHandler:^(NSError *e2) {
-        if (e2) { say(@"capture start failed: %@", e2); dispatch_async(dispatch_get_main_queue(), ^{ [self quit:@"capture failed"]; }); }
+        if (e2) dispatch_async(dispatch_get_main_queue(), ^{ if (gen == self->_capGen) { say(@"capture start failed: %@", e2); [self quit:@"capture failed"]; } });
         else say(@"capture started %dx%d", self->_outW, self->_outH); }];
     }); }];
 }
