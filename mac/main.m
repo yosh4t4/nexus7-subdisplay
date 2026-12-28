@@ -3,6 +3,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <arpa/inet.h>
+#import <dlfcn.h>
 #import <netinet/tcp.h>
 #import <mach/mach_time.h>
 #import <stdatomic.h>
@@ -43,7 +44,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   NSString *_adb, *_serial; BOOL _pattern, _portrait; int _tiles, _outW, _outH, _fps, _mbps, _maxInflight, _screenW, _screenH; NSString *_mode, *_model;
   CGVirtualDisplay *_vd; SCStream *_stream;
   dispatch_queue_t _work, _send; dispatch_source_t _pingTimer, _patTimer; NSMutableArray *_signals;
-  int _modeGen; NSString *_shown; uint64_t _modeT0; int _fd, _port; BOOL _live; atomic_bool _quitting; atomic_int _epoch; atomic_bool _closed;
+  int _modeGen, _hidden, _calm; NSString *_shown; uint64_t _modeT0; int _fd, _port; BOOL _live; atomic_bool _quitting; atomic_int _epoch; atomic_bool _closed;
   H264Ctx _ctx[2]; BOOL _noPoc; VTCompressionSessionRef _enc[2]; CVPixelBufferPoolRef _pool;
   CVPixelBufferRef _pending, _last; uint64_t _pendingCap, _lastSent; int _refine; BOOL _needKey;
   uint32_t _seq, _acked; Trace _tr[RING];
@@ -110,7 +111,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
     if (self->_pool) { CVPixelBufferPoolRelease(self->_pool); self->_pool = NULL; }
     if (self->_pending) { CVPixelBufferRelease(self->_pending); self->_pending = NULL; } if (self->_last) { CVPixelBufferRelease(self->_last); self->_last = NULL; }
   });
-  _shown = nil;  // changes from here on are not the user's
+  _shown = nil; _hidden = _calm = 0;  // changes from here on are not the user's
   CGVirtualDisplaySettings *s = [NSClassFromString(@"CGVirtualDisplaySettings") new]; s.hiDPI = 1; NSMutableArray *modes = [NSMutableArray new];
   for (NSValue *v in [self sizes]) [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:v.sizeValue.width height:v.sizeValue.height refreshRate:60]];
   s.modes = modes; BOOL ok = _vd && [_vd applySettings:s];
@@ -156,8 +157,22 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
     if (!CGBeginDisplayConfiguration(&cf)) { CGConfigureDisplayWithDisplayMode(cf, _vd.displayID, m, NULL); ok = !CGCompleteDisplayConfiguration(cf, kCGConfigurePermanently); } break; }
   say(@"mode %@: %@", want, ok ? @"set" : @"FAILED");
 }
+// Turning the display off in the Mac's Screen Mirroring menu makes macOS hide it at every later start as well. The user has
+// just turned it on here, so show it again. Control Center may hide it once more right after that: go on until it stays.
+- (BOOL)showHidden {
+  CGDirectDisplayID all[32]; uint32_t n = 0; CGGetOnlineDisplayList(32, all, &n);
+  for (uint32_t i = 0; i < n; i++) if (all[i] == _vd.displayID) return !_hidden || ++_calm >= 2;
+  if (_hidden >= 8) { say(@"macOS keeps the display hidden; turn it on in the Screen Mirroring menu"); return YES; }
+  if (!_hidden++) say(@"macOS hides the display, showing it again"); _calm = 0;
+  static CGError (*set)(CGDisplayConfigRef, CGDirectDisplayID, bool); CGDisplayConfigRef cf;  // private
+  if (!set) set = dlsym(dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY), "SLSConfigureDisplayIndependentOutput");
+  if (set && !CGBeginDisplayConfiguration(&cf)) { if (set(cf, _vd.displayID, false)) CGCancelDisplayConfiguration(cf); else CGCompleteDisplayConfiguration(cf, kCGConfigurePermanently); }
+  return NO;
+}
 - (void)pickMode {
-  if (!_vd || _quitting) return; NSSize z = [self sizes][0].sizeValue;
+  if (!_vd || _quitting) return;
+  if (![self showHidden]) { int gen = _modeGen; dispatch_after(dispatch_time(0, NSEC_PER_SEC * 7 / 10), dispatch_get_main_queue(), ^{ if (gen == self->_modeGen) [self pickMode]; }); return; }
+  NSSize z = [self sizes][0].sizeValue;
   NSString *want = _mode ?: [NSUserDefaults.standardUserDefaults stringForKey:[self modeKey]] ?: [NSString stringWithFormat:@"%.0fx%.0f", z.width, z.height];
   [self applyMode:want]; _shown = [self currentMode]; _modeT0 = nowNs();
   static BOOL watching; if (!watching) { watching = YES; CGDisplayRegisterReconfigurationCallback(reconfigured, (__bridge void *)self); }

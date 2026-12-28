@@ -7,7 +7,7 @@ An Android tablet or foldable connected by USB becomes a second macOS display, m
 > [!NOTE]
 > This is an **unofficial** personal project. It is not affiliated with or endorsed by Google or Apple. It comes with no warranty and no support; use it at your own risk.
 >
-> - It relies on a private macOS API (`CGVirtualDisplay`), so a macOS update may break it.
+> - It relies on private macOS APIs (`CGVirtualDisplay` and one that shows a hidden display), so a macOS update may break it.
 > - It has been used in earnest on one real device, a Nexus 7 2013 Wi-Fi (unofficial LineageOS 20), with one Apple Silicon Mac. A real Pixel 10 has passed short runs. Everything else was tested [in the Android emulator](#tested-devices), which says nothing about speed or a device's own decoder.
 > - Most of the code was written with AI (Claude).
 
@@ -152,7 +152,7 @@ USBでつないだAndroidのタブレットやフォルダブルを、macOSの2�
 > [!NOTE]
 > 個人が自分用に作った**非公式**のソフトウェアです。GoogleおよびAppleとは関係がなく、承認も受けていません。動作の保証やサポートはなく、利用は自己責任でお願いします。
 >
-> - macOSの非公開API(`CGVirtualDisplay`)を使っているため、macOSの更新で動かなくなる可能性があります。
+> - macOSの非公開API(`CGVirtualDisplay` と、隠された画面を戻すもの)を使っているため、macOSの更新で動かなくなる可能性があります。
 > - 実機で実際に使って確認したのは、LineageOS 20(非公式ビルド)を入れた Nexus 7 2013 Wi-Fi 1台と、Apple Silicon Mac 1台だけです。Pixel 10の実機では、短時間だけ確認しました。ほかの機種は[エミュレーターでの確認](#確認した端末)で、速度や機種ごとのデコーダーの癖は分かっていません。
 > - コードの大部分は、AI(Claude)を使って書いています。
 
