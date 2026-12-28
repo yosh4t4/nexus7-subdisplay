@@ -1,4 +1,4 @@
-// SubDisplay: virtual display -> ScreenCaptureKit -> H.264 (VideoToolbox) -> adb forward -> Nexus 7.
+// SubDisplay: virtual display -> ScreenCaptureKit -> H.264 (VideoToolbox) -> adb forward -> Android.
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
@@ -15,6 +15,7 @@
 
 enum { T_CONFIG = 1, T_FRAME = 2, T_PING = 3, T_BYE = 4 };               // Mac -> tablet
 enum { R_HELLO = 1, R_PONG = 2, R_RELEASED = 3, R_RENDERED = 4, R_BYE = 5, R_TOUCH = 6 }; // tablet -> Mac
+enum { PROTOCOL = 2 };  // sent with R_HELLO, together with the size of the tablet's window (a) and its dpi and number of tiles (b)
 #pragma pack(push, 1)
 typedef struct { uint32_t len; uint8_t type, tile, key, pad; uint32_t seq; } MsgHdr;     // big endian
 typedef struct { uint32_t type, seq; uint64_t a, b; } Rec;                              // big endian
@@ -39,7 +40,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
 @interface App : NSObject <NSApplicationDelegate, SCStreamDelegate, SCStreamOutput>
 @end
 @implementation App {
-  NSString *_adb, *_serial; BOOL _pattern, _portrait; int _tiles, _outW, _outH, _fps, _mbps, _maxInflight; NSString *_mode;
+  NSString *_adb, *_serial; BOOL _pattern, _portrait; int _tiles, _outW, _outH, _fps, _mbps, _maxInflight, _screenW, _screenH; NSString *_mode, *_model;
   CGVirtualDisplay *_vd; SCStream *_stream;
   dispatch_queue_t _work, _send; dispatch_source_t _pingTimer, _patTimer; NSMutableArray *_signals;
   int _modeGen; NSString *_shown; uint64_t _modeT0; int _fd, _port; BOOL _live; atomic_bool _quitting; atomic_int _epoch; atomic_bool _closed;
@@ -68,13 +69,11 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   NSArray *a = NSProcessInfo.processInfo.arguments;
   _adb = [self arg:@"--adb" def:[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Android/sdk/platform-tools/adb"]];
   _serial = [self arg:@"--serial" def:@""]; _pattern = [a containsObject:@"--pattern"];
-  _tiles = [self arg:@"--tiles" def:@"2"].intValue == 1 ? 1 : 2;
-  _portrait = [a containsObject:@"--portrait"];
   int lng = _tiles == 2 ? 1920 : 1728, sht = _tiles == 2 ? 1200 : 1080; _outW = _portrait ? sht : lng; _outH = _portrait ? lng : sht;  // the decoder takes at most 1920x1088 (or rotated)
-  _fps = MAX(10, MIN(60, [self arg:@"--fps" def:@"60"].intValue)); _mbps = MAX(2, MIN(40, [self arg:@"--mbps" def:@"20"].intValue));
+  _fps = MAX(10, MIN(60, [self arg:@"--fps" def:@"60"].intValue)); 
   _noPoc = [a containsObject:@"--no-poc-rewrite"];
   _maxInflight = MAX(1, MIN(8, [self arg:@"--inflight" def:@"3"].intValue));
-  _mode = [self arg:@"--mode" def:nil]; _fd = -1; _port = 0; _touch = [Touch new];
+  _mode = [self arg:@"--mode" def:nil]; _fd = -1; _port = 0; _touch = [Touch new]; _touch.test = [a containsObject:@"--touch-test"];
   _work = dispatch_queue_create("work", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
   _send = dispatch_queue_create("send", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
   [self resetStats];
@@ -90,39 +89,67 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
     CGRequestScreenCaptureAccess(); dispatch_after(dispatch_time(0, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self quit:@"needs screen recording permission"]; }); return;
   }
   openControl();
-  if (![self makeDisplay]) { [self quit:@"virtual display failed"]; return; }
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [self connectLoop]; });
 }
 // Opening the app while the display is on may reach this instance.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)v { if (!_quitting) openControl(); return NO; }
 
 #pragma mark virtual display
-- (BOOL)makeDisplay {
-  if (!NSClassFromString(@"CGVirtualDisplay")) { say(@"CGVirtualDisplay is not available"); return NO; }
-  CGVirtualDisplayDescriptor *d = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
-  d.queue = dispatch_get_main_queue(); d.name = @"Nexus 7"; d.maxPixelsWide = _portrait ? 1600 : 2560; d.maxPixelsHigh = _portrait ? 2560 : 1600;
-  d.sizeInMillimeters = _portrait ? CGSizeMake(94, 151) : CGSizeMake(151, 94); d.vendorID = 0x18d1; d.productID = _portrait ? 0x0a04 : 0x0a03;  // separate ids: macOS remembers resolution and position for each orientation d.serialNum = 7;
-  d.terminationHandler = ^(id a, id b) { say(@"virtual display terminated by the system"); };
-  _vd = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d]; if (!_vd) return NO;
-  CGVirtualDisplaySettings *s = [NSClassFromString(@"CGVirtualDisplaySettings") new]; s.hiDPI = 1;
-  Class M = NSClassFromString(@"CGVirtualDisplayMode");
-  NSMutableArray *modes = [NSMutableArray new]; int sizes[3][2] = {{1280, 800}, {960, 600}, {1920, 1200}};
-  for (int i = 0; i < 3; i++) [modes addObject:[[M alloc] initWithWidth:sizes[i][_portrait] height:sizes[i][!_portrait] refreshRate:60]];
-  s.modes = modes;
-  if (![_vd applySettings:s] || !_vd.displayID) return NO;
-  say(@"virtual display id=%u", _vd.displayID);
-  dispatch_after(dispatch_time(0, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self pickMode]; });
+// The tablet reports the size of its window at every connection. Folding or turning it reconnects with another size,
+// and the same display then gets new modes, so windows can stay on it.
+- (BOOL)useScreen:(int)w height:(int)h dpi:(int)dpi tiles:(int)tiles {
+  if (_quitting) return NO;
+  w &= ~3; h &= ~3; if (w < 320 || h < 320 || w > 8192 || h > 8192) { say(@"unusable screen size %dx%d", w, h); return NO; }
+  if (_vd && w == _screenW && h == _screenH) return YES;
+  SCStream *old = _stream; _stream = nil; [old stopCaptureWithCompletionHandler:^(NSError *e) {}];
+  int t = [self arg:@"--tiles" def:nil].intValue; double scale = MAX(.25, MIN(1, [self arg:@"--scale" def:@"1"].doubleValue));
+  dispatch_sync(_work, ^{
+    self->_screenW = w; self->_screenH = h; self->_portrait = h > w; self->_tiles = t == 1 || t == 2 ? t : tiles == 1 ? 1 : 2;
+    self->_outW = (int)(w * scale) & ~3; self->_outH = (int)(h * scale) & ~3;
+    self->_mbps = [self arg:@"--mbps" def:nil].intValue ?: (int)lround(20.0 * self->_outW * self->_outH / (1920 * 1200)); self->_mbps = MAX(2, MIN(60, self->_mbps));
+    if (self->_pool) { CVPixelBufferPoolRelease(self->_pool); self->_pool = NULL; }
+    if (self->_pending) { CVPixelBufferRelease(self->_pending); self->_pending = NULL; } if (self->_last) { CVPixelBufferRelease(self->_last); self->_last = NULL; }
+  });
+  _shown = nil;  // changes from here on are not the user's
+  CGVirtualDisplaySettings *s = [NSClassFromString(@"CGVirtualDisplaySettings") new]; s.hiDPI = 1; NSMutableArray *modes = [NSMutableArray new];
+  for (NSValue *v in [self sizes]) [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:v.sizeValue.width height:v.sizeValue.height refreshRate:60]];
+  s.modes = modes; BOOL ok = _vd && [_vd applySettings:s];
+  if (!ok) { _vd = nil; ok = [self makeDisplay:dpi] && [_vd applySettings:s] && _vd.displayID; }
+  if (!ok) { _vd = nil; say(@"virtual display failed"); return NO; }
+  say(@"virtual display id=%u screen %dx%d %d dpi, picture %dx%d in %d, %d Mbps", _vd.displayID, w, h, dpi, _outW, _outH, _tiles, _mbps);
+  int gen = ++_modeGen; dispatch_after(dispatch_time(0, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (gen == self->_modeGen || !self->_shown) [self pickMode]; });
   return YES;
 }
-// The resolution is remembered here for each orientation; macOS loses it when switching between them.
-- (NSString *)modeKey { return _portrait ? @"modePortrait" : @"modeLandscape"; }
+- (BOOL)makeDisplay:(int)dpi {
+  if (!NSClassFromString(@"CGVirtualDisplay")) { say(@"CGVirtualDisplay is not available"); return NO; }
+  uint32_t id32 = 2166136261u; for (const char *c = _serial.UTF8String; *c; c++) id32 = (id32 ^ (uint8_t)*c) * 16777619u;
+  CGVirtualDisplayDescriptor *d = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
+  d.queue = dispatch_get_main_queue(); d.name = _model.length ? _model : @"Android"; d.maxPixelsWide = d.maxPixelsHigh = MAX(5120, 2 * MAX(_screenW, _screenH));  // room for the other side of a foldable
+  dpi = dpi >= 60 && dpi <= 800 ? dpi : 200; d.sizeInMillimeters = CGSizeMake(_screenW * 25.4 / dpi, _screenH * 25.4 / dpi);
+  // macOS remembers the position by these numbers: one set for each device and orientation.
+  d.vendorID = 0x4c81; d.productID = 0x1000 | (id32 >> 16 & 0x7fe) | _portrait; d.serialNum = id32;
+  d.terminationHandler = ^(id a, id b) { say(@"virtual display terminated by the system"); };
+  _vd = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d]; return _vd != nil;
+}
+// The sizes to choose from, in points. The first is the default: sharp text (2 pixels per point) unless little would fit.
+- (NSArray<NSValue *> *)sizes {
+  NSMutableArray *all = [NSMutableArray new]; double div[] = {2, 1.5, 1}; BOOL first = NO;
+  for (int i = 0; i < 3; i++) {
+    NSSize z = NSMakeSize((int)lround(_screenW / div[i]) & ~1, (int)lround(_screenH / div[i]) & ~1); double lng = MAX(z.width, z.height), sht = MIN(z.width, z.height);
+    NSValue *v = [NSValue valueWithSize:z];
+    if (lng >= 1100 && sht >= 600 && !first) { first = YES; [all insertObject:v atIndex:0]; } else if (lng >= 900 || div[i] == 1) [all addObject:v];
+  }
+  return all;
+}
+// The resolution is remembered here for each screen size; macOS loses it when switching between them.
+- (NSString *)modeKey { return [NSString stringWithFormat:@"mode %dx%d", _screenW, _screenH]; }
 - (NSString *)currentMode {  // "points wide x points high x pixels wide"
   CGDisplayModeRef m = CGDisplayCopyDisplayMode(_vd.displayID); if (!m) return nil;
   NSString *s = [NSString stringWithFormat:@"%zux%zux%zu", CGDisplayModeGetWidth(m), CGDisplayModeGetHeight(m), CGDisplayModeGetPixelWidth(m)]; CGDisplayModeRelease(m); return s;
 }
 - (void)applyMode:(NSString *)want {
   NSArray *p = [want componentsSeparatedByString:@"x"]; size_t w = [p[0] intValue], h = p.count > 1 ? [p[1] intValue] : 0; BOOL ok = NO;
-  size_t px = p.count > 2 ? [p[2] intValue] : MIN(w, h) <= 800 ? 2 * w : w;
+  size_t px = p.count > 2 ? [p[2] intValue] : w < _screenW ? 2 * w : w;
   NSArray *ms = CFBridgingRelease(CGDisplayCopyAllDisplayModes(_vd.displayID, (__bridge CFDictionaryRef)@{(__bridge id)kCGDisplayShowDuplicateLowResolutionModes: @YES}));
   for (id o in ms) { CGDisplayModeRef m = (__bridge CGDisplayModeRef)o; CGDisplayConfigRef cf;
     if (CGDisplayModeGetWidth(m) != w || CGDisplayModeGetHeight(m) != h || CGDisplayModeGetPixelWidth(m) != px || !CGDisplayModeIsUsableForDesktopGUI(m)) continue;
@@ -130,18 +157,18 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   say(@"mode %@: %@", want, ok ? @"set" : @"FAILED");
 }
 - (void)pickMode {
-  if (!_vd || _quitting) return;
-  NSString *want = _mode ?: [NSUserDefaults.standardUserDefaults stringForKey:[self modeKey]] ?: (_portrait ? @"800x1280x1600" : @"1280x800x2560");
+  if (!_vd || _quitting) return; NSSize z = [self sizes][0].sizeValue;
+  NSString *want = _mode ?: [NSUserDefaults.standardUserDefaults stringForKey:[self modeKey]] ?: [NSString stringWithFormat:@"%.0fx%.0f", z.width, z.height];
   [self applyMode:want]; _shown = [self currentMode]; _modeT0 = nowNs();
-  CGDisplayRegisterReconfigurationCallback(reconfigured, (__bridge void *)self);
+  static BOOL watching; if (!watching) { watching = YES; CGDisplayRegisterReconfigurationCallback(reconfigured, (__bridge void *)self); }
   if (!_pattern) [self startCapture:0];
 }
 // The user picked another resolution in Display settings: remember it and restart the capture at the new size.
 static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, void *u) {
-  App *a = (__bridge App *)u; if ((f & kCGDisplayBeginConfigurationFlag) || !a->_vd || d != a->_vd.displayID) return;
+  App *a = (__bridge App *)u; if ((f & kCGDisplayBeginConfigurationFlag) || !a->_vd || !a->_shown || d != a->_vd.displayID) return;
   int gen = ++a->_modeGen;
   dispatch_after(dispatch_time(0, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (gen != a->_modeGen || !a->_vd || a->_quitting) return; NSString *now = [a currentMode]; if (!now || [now isEqual:a->_shown]) return;
+    if (gen != a->_modeGen || !a->_vd || !a->_shown || a->_quitting) return; NSString *now = [a currentMode]; if (!now || [now isEqual:a->_shown]) return;
     if (nowNs() - a->_modeT0 < 4 * NSEC_PER_SEC) { [a applyMode:a->_shown]; return; }  // macOS restoring something older, not the user
     a->_shown = now; [NSUserDefaults.standardUserDefaults setObject:now forKey:[a modeKey]]; say(@"display is now %@", now); if (a->_pattern) return;
     SCStream *old = a->_stream; a->_stream = nil; [old stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_async(dispatch_get_main_queue(), ^{ [a startCapture:0]; }); }];
@@ -157,7 +184,7 @@ static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, voi
       if (!disp) { if (attempt < 20) dispatch_after(dispatch_time(0, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ [self startCapture:attempt + 1]; });
         else { say(@"capture: display not found %@", e); [self quit:@"capture failed"]; } return; }
       SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-      cfg.width = self->_outW; cfg.height = self->_outH; cfg.scalesToFit = YES; cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+      cfg.width = self->_outW; cfg.height = self->_outH; cfg.scalesToFit = YES; cfg.preservesAspectRatio = NO; cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
       cfg.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_709_2; cfg.colorSpaceName = kCGColorSpaceSRGB;
       cfg.minimumFrameInterval = self->_fps >= 60 ? kCMTimeZero : CMTimeMake(1, self->_fps); cfg.queueDepth = 5; cfg.showsCursor = YES;
       SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:disp excludingWindows:@[]];
@@ -182,6 +209,7 @@ static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, voi
 
 #pragma mark frame scheduling (work queue)
 - (void)offer:(CVPixelBufferRef)pb cap:(uint64_t)cap {
+  if (CVPixelBufferGetWidth(pb) != _outW || CVPixelBufferGetHeight(pb) != _outH) return;  // from before the screen changed
   _captured++; if (_pending) { _dropped++; CVPixelBufferRelease(_pending); }
   _pending = CVPixelBufferRetain(pb); _pendingCap = cap; _refine = REFINE; [self pump];
 }
@@ -281,14 +309,16 @@ static void reconfigured(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, voi
 
 #pragma mark connection
 - (void)connectLoop {
+  NSCharacterSet *odd = [NSCharacterSet characterSetWithCharactersInString:@" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+()._"].invertedSet; int got;
+  NSString *model = [[[self adb:@[@"shell", @"getprop", @"ro.product.model"] status:&got] componentsSeparatedByCharactersInSet:odd] componentsJoinedByString:@""]; _model = got ? nil : [model substringToIndex:MIN(40, model.length)];
   uint64_t lastOk = nowNs();
   while (!_quitting && !_closed) {
     if (nowNs() - lastOk > 15 * NSEC_PER_SEC) { dispatch_async(dispatch_get_main_queue(), ^{ [self quit:@"tablet not reachable for 15 s"]; }); return; }
     int st; if (_port) { [self adb:@[@"forward", @"--remove", [NSString stringWithFormat:@"tcp:%d", _port]] status:&st]; _port = 0; }
-    NSString *o = [self adb:@[@"forward", @"tcp:0", @"localabstract:local.nexus.subdisplay"] status:&st];
+    NSString *o = [self adb:@[@"forward", @"tcp:0", @"localabstract:local.subdisplay"] status:&st];
     if (st) { say(@"adb forward: %@", o); sleep(1); continue; }
     _port = o.intValue; if (_quitting) return;
-    o = [self adb:@[@"shell", @"am", @"start", @"-n", @"local.nexus.subdisplay/.MainActivity", @"--ez", @"portrait", _portrait ? @"true" : @"false"] status:&st];
+    o = [self adb:@[@"shell", @"am", @"start", @"-n", @"local.subdisplay/.MainActivity"] status:&st];
     if (st || [o containsString:@"Error"]) { say(@"am start: %@", o); sleep(1); continue; }
     for (int i = 0; i < 25 && !_quitting; i++) {
       if ([self session]) { lastOk = nowNs(); break; }
@@ -302,7 +332,10 @@ static BOOL readAll(int fd, void *b, size_t n) { uint8_t *p = b; while (n) { ssi
   struct timeval tv = {3, 0}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
   int sb = 256 * 1024; setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb);
   Rec r; if (connect(fd, (void *)&sa, sizeof sa) || !readAll(fd, &r, sizeof r) || ntohl(r.type) != R_HELLO) { close(fd); return NO; }
-  say(@"tablet connected"); __block BOOL ok;
+  int w = (int)(ntohll(r.a) >> 32), h = (int)ntohll(r.a), dpi = (int)(ntohll(r.b) >> 32), tiles = (int)ntohll(r.b); __block BOOL ok = ntohl(r.seq) == PROTOCOL;
+  if (!ok) say(@"the app on the tablet is another version"); else dispatch_sync(dispatch_get_main_queue(), ^{ ok = [self useScreen:w height:h dpi:dpi tiles:tiles]; });
+  if (!ok) { close(fd); dispatch_async(dispatch_get_main_queue(), ^{ [self quit:@"no display"]; }); return YES; }
+  say(@"tablet connected");
   dispatch_sync(_work, ^{
     ok = [self makeEncoders]; self->_fd = fd; self->_seq = self->_acked = 0; self->_needKey = YES; self->_bestRtt = UINT64_MAX; self->_epoch++;
     NSString *c = [NSString stringWithFormat:@"%d %d %d %d", self->_tiles, [self tileW], [self tileH], self->_portrait];
@@ -371,7 +404,7 @@ static double pct(NSArray *a, double p) { if (!a.count) return 0; NSArray *s = [
   int st; NSString *l = [self adb:@[@"forward", @"--list"] status:&st];
   for (NSString *line in [l componentsSeparatedByString:@"\n"]) {
     NSArray *f = [line componentsSeparatedByString:@" "];
-    if (f.count == 3 && [f[0] isEqual:_serial] && [f[2] isEqual:@"localabstract:local.nexus.subdisplay"]) { [self adb:@[@"forward", @"--remove", f[1]] status:&st]; say(@"adb forward %@ removed (%d)", f[1], st); }
+    if (f.count == 3 && [f[0] isEqual:_serial] && [f[2] isEqual:@"localabstract:local.subdisplay"]) { [self adb:@[@"forward", @"--remove", f[1]] status:&st]; say(@"adb forward %@ removed (%d)", f[1], st); }
   }
 }
 - (void)quit:(NSString *)why {

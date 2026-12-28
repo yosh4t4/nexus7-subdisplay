@@ -1,4 +1,4 @@
-package local.nexus.subdisplay
+package local.subdisplay
 
 import android.annotation.SuppressLint
 import android.content.Context

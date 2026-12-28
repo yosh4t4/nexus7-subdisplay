@@ -33,12 +33,12 @@ NSImage *barIcon(BOOL on) {
     if (on) [box(13, 1, 7.6, 9.6, 1.7) fill]; else { NSBezierPath *t = box(13.7, 1.7, 6.2, 8.2, 1.3); t.lineWidth = 1.4; [t stroke]; }
     return YES;
   }];
-  i.template = YES; i.accessibilityDescription = @"Nexus 7の拡張画面"; return i;
+  i.template = YES; i.accessibilityDescription = @"Android端末の拡張画面"; return i;
 }
 
 @interface Control () <NSMenuDelegate>
 @end
-@implementation Control { NSStatusItem *_item; dispatch_source_t _term; BOOL _busy, _turningOn, _ending; }
+@implementation Control { NSStatusItem *_item; dispatch_source_t _term; BOOL _busy, _turningOn, _ending; NSString *_devices; NSMenuItem *_toggle; }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   if (running(NO)) exit(0);  // one icon is enough
@@ -52,19 +52,34 @@ NSImage *barIcon(BOOL on) {
 
 - (void)menuNeedsUpdate:(NSMenu *)m {
   [m removeAllItems]; [m addItemWithTitle:[self state] action:nil keyEquivalent:@""].enabled = NO; [m addItem:NSMenuItem.separatorItem];
-  NSMenuItem *t = [m addItemWithTitle:running(YES) ? @"拡張画面をオフにする" : @"拡張画面をオンにする" action:@selector(toggle) keyEquivalent:@""]; t.target = self; t.enabled = !_busy;
+  NSMenuItem *t = [m addItemWithTitle:running(YES) ? @"拡張画面をオフにする" : @"拡張画面をオンにする" action:@selector(toggle) keyEquivalent:@""]; t.target = self; t.enabled = !_busy; _toggle = t;
+  [self showDevices]; [self findDevices];
   BOOL touch = [NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY], can = AXIsProcessTrusted();
   NSMenuItem *u = [m addItemWithTitle:touch && !can ? @"タッチ操作(許可が必要です)…" : @"タッチ操作" action:@selector(toggleTouch) keyEquivalent:@""]; u.target = self; u.state = touch && can ? NSControlStateValueOn : NSControlStateValueOff;
   [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"アプリを終了" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
 }
 
+// Only one device can be used at a time. With several attached they are listed below the on/off item, and the checked one is used.
+// _devices has a line for each: serial, name and "*" if checked. Asking adb may take a moment, so the menu opens with the last answer.
+- (void)findDevices { [self script:@[@"devices"] then:^(int st, NSString *out) { if (!st) { self->_devices = out; [self showDevices]; } }]; }
+- (void)showDevices {
+  NSMenu *m = _item.menu; for (NSMenuItem *i in m.itemArray) if (i.action == @selector(useDevice:)) [m removeItem:i];
+  NSMutableArray<NSArray *> *all = [NSMutableArray new]; NSCountedSet *names = [NSCountedSet new];
+  for (NSString *l in [_devices componentsSeparatedByString:@"\n"]) { NSArray *f = [l componentsSeparatedByString:@"\t"]; if (f.count == 3) { [all addObject:f]; [names addObject:f[1]]; } }
+  NSInteger at = [m indexOfItem:_toggle]; if (all.count < 2 || at < 0) return;
+  for (NSArray *f in all) {
+    NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:[names countForObject:f[1]] > 1 ? [NSString stringWithFormat:@"%@(%@)", f[1], f[0]] : f[1] action:@selector(useDevice:) keyEquivalent:@""];
+    i.target = self; i.representedObject = f[0]; i.indentationLevel = 1; i.state = [f[2] isEqual:@"*"]; i.enabled = !_busy && !running(YES); [m insertItem:i atIndex:++at];
+  }
+}
+- (void)useDevice:(NSMenuItem *)i { [self script:@[@"use", i.representedObject] then:^(int st, NSString *out) { [self findDevices]; }]; }
 - (void)toggle { if (!_busy && !_ending) [self run:!running(YES) then:^(int st, NSString *out) { [self report:st output:out]; }]; }
 // The running display reads the setting at every touch, so nothing needs to be restarted.
 - (void)toggleTouch {
   BOOL can = AXIsProcessTrusted(), on = [NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY];
   [NSUserDefaults.standardUserDefaults setBool:!(on && can) forKey:TOUCH_KEY]; if (can) return;
   NSAlert *a = [NSAlert new]; a.messageText = @"「アクセシビリティ」の許可が必要です";
-  a.informativeText = @"タブレットのタッチでMacをクリックするために使います。設定で「SubDisplay for Nexus 7」をオンにしてください。許可がなくても、画面の表示はそのまま使えます。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
+  a.informativeText = @"タブレットのタッチでMacをクリックするために使います。設定で「SubDisplay for Android」をオンにしてください。許可がなくても、画面の表示はそのまま使えます。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
   [a addButtonWithTitle:@"設定を開く"]; [a addButtonWithTitle:@"タッチ操作を使わない"];
   [NSApp activateIgnoringOtherApps:YES];
   if ([a runModal] != NSAlertFirstButtonReturn) { [NSUserDefaults.standardUserDefaults setBool:NO forKey:TOUCH_KEY]; return; }
@@ -73,14 +88,17 @@ NSImage *barIcon(BOOL on) {
 }
 - (void)run:(BOOL)on then:(void (^)(int, NSString *))then {
   _busy = YES; _turningOn = on; [self refresh];
+  [self script:@[on ? @"start" : @"stop"] then:^(int st, NSString *out) { self->_busy = NO; [self refresh]; then(st, out); }];
+}
+- (void)script:(NSArray<NSString *> *)args then:(void (^)(int, NSString *))then {
   NSString *script = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"subdisplay.sh"];
   // The output goes to a file: a pipe would stay open for as long as an adb server started by the script lives.
-  NSString *log = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"subdisplay-control-%d.txt", getpid()]];
+  NSString *log = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"subdisplay-%@.txt", NSUUID.UUID.UUIDString]];
   [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:nil]; NSFileHandle *f = [NSFileHandle fileHandleForWritingAtPath:log];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    int st = runDisclaimed(@"/bin/bash", @[script, on ? @"start" : @"stop"], f.fileDescriptor); [f closeFile];
+    int st = runDisclaimed(@"/bin/bash", [@[script] arrayByAddingObjectsFromArray:args], f.fileDescriptor); [f closeFile];
     NSString *out = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @""; [NSFileManager.defaultManager removeItemAtPath:log error:nil];
-    dispatch_async(dispatch_get_main_queue(), ^{ self->_busy = NO; [self refresh]; then(st, out); });
+    dispatch_async(dispatch_get_main_queue(), ^{ then(st, out); });
   });
 }
 - (void)report:(int)st output:(NSString *)out {  // subdisplay.sh: 0 ok, 2 needs permission, 3 already running
@@ -88,7 +106,7 @@ NSImage *barIcon(BOOL on) {
   NSAlert *a = [NSAlert new]; BOOL permission = _turningOn && st == 2;
   if (permission) {
     a.messageText = @"「画面収録」の許可が必要です";
-    a.informativeText = @"設定で「SubDisplay for Nexus 7」をオンにしてから、もう一度メニューバーのアイコンから拡張画面をオンにしてください。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
+    a.informativeText = @"設定で「SubDisplay for Android」をオンにしてから、もう一度メニューバーのアイコンから拡張画面をオンにしてください。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
     [a addButtonWithTitle:@"設定を開く"]; [a addButtonWithTitle:@"閉じる"];
   } else {
     out = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -110,7 +128,7 @@ NSImage *barIcon(BOOL on) {
   return running(YES) ? [@"拡張画面: オン・" stringByAppendingString:[self performance]] : @"拡張画面: オフ";
 }
 - (NSString *)performance {  // from the end of the log of the running display
-  NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/SubDisplay/subdisplay.log"]; NSFileHandle *f = [NSFileHandle fileHandleForReadingAtPath:path];
+  NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/SubDisplay for Android/subdisplay.log"]; NSFileHandle *f = [NSFileHandle fileHandleForReadingAtPath:path];
   unsigned long long n = [f seekToEndOfFile]; [f seekToFileOffset:n > 8192 ? n - 8192 : 0];
   NSString *s = [[NSString alloc] initWithData:[f readDataToEndOfFile] ?: NSData.data encoding:NSISOLatin1StringEncoding] ?: @""; [f closeFile];
   NSRange up = [s rangeOfString:@"tablet connected" options:NSBackwardsSearch], down = [s rangeOfString:@"tablet disconnected" options:NSBackwardsSearch];

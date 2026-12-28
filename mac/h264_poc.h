@@ -1,5 +1,5 @@
 // Rewrites H.264 from pic_order_cnt_type 0 to 2 ("output order == decode order").
-// VideoToolbox always writes type 0, for which the Nexus 7's decoder holds back 3 frames.
+// VideoToolbox always writes type 0, for which some decoders (the Nexus 7's for one) hold back 3 frames.
 // Only valid for streams without reordering, one slice header layout (frame_mbs_only) and CABAC.
 #pragma once
 #include <stdint.h>

@@ -5,12 +5,17 @@
 @implementation Touch { CGEventSourceRef _src; BOOL _down, _told; CGPoint _at, _lastDown; int64_t _clicks; NSTimeInterval _lastTime; double _restX, _restY; }
 
 - (BOOL)allowed {
+  if (_test) return YES;
   if (![NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY]) return NO;
   if (AXIsProcessTrusted()) return YES;  // CGPreflightPostEventAccess keeps its first answer until the app restarts
   if (!_told) { _told = YES; printf("touch: the accessibility permission is missing\n"); fflush(stdout); }
   return NO;
 }
-- (void)post:(CGEventRef)e { if (e) { CGEventPost(kCGHIDEventTap, e); CFRelease(e); } }
+- (void)post:(CGEventRef)e {
+  if (!e) return; CGPoint p = CGEventGetLocation(e);
+  if (_test) { printf("touch-test type=%d at %.1f,%.1f\n", CGEventGetType(e), p.x, p.y); fflush(stdout); } else CGEventPost(kCGHIDEventTap, e);
+  CFRelease(e);
+}
 - (void)mouse:(CGEventType)t button:(CGMouseButton)b clicks:(int64_t)n {
   CGEventRef e = CGEventCreateMouseEvent(_src, t, _at, b); if (e) CGEventSetIntegerValueField(e, kCGMouseEventClickState, n); [self post:e];
 }

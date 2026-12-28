@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.nexus.subdisplay</string>
-<key>CFBundleName</key><string>SubDisplay for Nexus 7</string>
-<key>CFBundleDisplayName</key><string>SubDisplay for Nexus 7</string>
+<key>CFBundleIdentifier</key><string>local.subdisplay</string>
+<key>CFBundleName</key><string>SubDisplay for Android</string>
+<key>CFBundleDisplayName</key><string>SubDisplay for Android</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleExecutable</key><string>SubDisplay</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>2.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSScreenCaptureUsageDescription</key><string>Nexus 7に拡張画面の内容を表示するために使います。</string>
+<key>NSScreenCaptureUsageDescription</key><string>Android端末に拡張画面の内容を表示するために使います。</string>
 </dict></plist>
