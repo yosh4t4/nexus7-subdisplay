@@ -115,7 +115,7 @@ A tablet with an unlocked bootloader and USB debugging is hard to protect if los
 | Device | Screen | Result |
 |---|---|---|
 | Nexus 7 2013 Wi-Fi (real, Android 13) | 1920×1200 | See the measurements below |
-| Pixel 10 (real, Android 17) | 1080×2424 | Works, landscape (test pattern only) and portrait; about 60 fps, 15–17 ms median latency with a test pattern. Tap, drag and long press work in portrait. Two-finger scrolling and long use not tested |
+| Pixel 10 (real, Android 17) | 1080×2424 | Works, landscape and portrait, including tap, drag and long press; about 60 fps, 15–17 ms median latency with a test pattern. Two-finger scrolling and long use not tested |
 | Pixel Tablet (emulator, Android 15) | 2560×1600 | Works |
 | Pixel C (emulator, Android 14) | 2560×1800 | Works, landscape and portrait |
 | 10.1-inch tablet (emulator, Android 14) | 1280×800 | Works |
@@ -273,7 +273,7 @@ OS標準の機能だけで作っています。外部のライブラリは、And
 | 端末 | 画面 | 結果 |
 |---|---|---|
 | Nexus 7 2013 Wi-Fi(実機、Android 13) | 1920×1200 | 下の実測を参照 |
-| Pixel 10(実機、Android 17) | 1080×2424 | 横(テスト画像のみ)・縦とも動作。約60 fps、テスト画像での遅延の中央値15〜17 ms。縦ではタップ、ドラッグ、長押しも動作。2本指スクロールと長時間の使用は未確認 |
+| Pixel 10(実機、Android 17) | 1080×2424 | 横・縦とも、タップ、ドラッグ、長押しを含めて動作。約60 fps、テスト画像での遅延の中央値15〜17 ms。2本指スクロールと長時間の使用は未確認 |
 | Pixel Tablet(エミュレーター、Android 15) | 2560×1600 | 動作 |
 | Pixel C(エミュレーター、Android 14) | 2560×1800 | 横・縦とも動作 |
 | 10.1インチ(エミュレーター、Android 14) | 1280×800 | 動作 |
