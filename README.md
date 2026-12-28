@@ -8,7 +8,7 @@ An Android tablet or foldable connected by USB becomes a second macOS display, m
 > This is an **unofficial** personal project. It is not affiliated with or endorsed by Google or Apple. It comes with no warranty and no support; use it at your own risk.
 >
 > - It relies on a private macOS API (`CGVirtualDisplay`), so a macOS update may break it.
-> - It has been used in earnest on one real device, a Nexus 7 2013 Wi-Fi (unofficial LineageOS 20), with one Apple Silicon Mac. A real Pixel 10 has passed a short run with a test pattern. Everything else was tested [in the Android emulator](#tested-devices), which says nothing about speed or a device's own decoder.
+> - It has been used in earnest on one real device, a Nexus 7 2013 Wi-Fi (unofficial LineageOS 20), with one Apple Silicon Mac. A real Pixel 10 has passed short runs. Everything else was tested [in the Android emulator](#tested-devices), which says nothing about speed or a device's own decoder.
 > - Most of the code was written with AI (Claude).
 
 ## Requirements
@@ -115,7 +115,7 @@ A tablet with an unlocked bootloader and USB debugging is hard to protect if los
 | Device | Screen | Result |
 |---|---|---|
 | Nexus 7 2013 Wi-Fi (real, Android 13) | 1920×1200 | See the measurements below |
-| Pixel 10 (real, Android 17) | 1080×2424 | Works with a test pattern, landscape and portrait; about 60 fps, 15–17 ms median latency. Real screen content, clicks and long use not tested |
+| Pixel 10 (real, Android 17) | 1080×2424 | Works, landscape (test pattern only) and portrait; about 60 fps, 15–17 ms median latency with a test pattern. Tap, drag and long press work in portrait. Two-finger scrolling and long use not tested |
 | Pixel Tablet (emulator, Android 15) | 2560×1600 | Works |
 | Pixel C (emulator, Android 14) | 2560×1800 | Works, landscape and portrait |
 | 10.1-inch tablet (emulator, Android 14) | 1280×800 | Works |
@@ -153,7 +153,7 @@ USBでつないだAndroidのタブレットやフォルダブルを、macOSの2�
 > 個人が自分用に作った**非公式**のソフトウェアです。GoogleおよびAppleとは関係がなく、承認も受けていません。動作の保証やサポートはなく、利用は自己責任でお願いします。
 >
 > - macOSの非公開API(`CGVirtualDisplay`)を使っているため、macOSの更新で動かなくなる可能性があります。
-> - 実機で実際に使って確認したのは、LineageOS 20(非公式ビルド)を入れた Nexus 7 2013 Wi-Fi 1台と、Apple Silicon Mac 1台だけです。Pixel 10の実機では、テスト画像で短時間だけ確認しました。ほかの機種は[エミュレーターでの確認](#確認した端末)で、速度や機種ごとのデコーダーの癖は分かっていません。
+> - 実機で実際に使って確認したのは、LineageOS 20(非公式ビルド)を入れた Nexus 7 2013 Wi-Fi 1台と、Apple Silicon Mac 1台だけです。Pixel 10の実機では、短時間だけ確認しました。ほかの機種は[エミュレーターでの確認](#確認した端末)で、速度や機種ごとのデコーダーの癖は分かっていません。
 > - コードの大部分は、AI(Claude)を使って書いています。
 
 ## Macアプリでの操作
@@ -273,7 +273,7 @@ OS標準の機能だけで作っています。外部のライブラリは、And
 | 端末 | 画面 | 結果 |
 |---|---|---|
 | Nexus 7 2013 Wi-Fi(実機、Android 13) | 1920×1200 | 下の実測を参照 |
-| Pixel 10(実機、Android 17) | 1080×2424 | テスト画像で横・縦とも動作。約60 fps、遅延の中央値15〜17 ms。実際の画面、クリック、長時間の使用は未確認 |
+| Pixel 10(実機、Android 17) | 1080×2424 | 横(テスト画像のみ)・縦とも動作。約60 fps、テスト画像での遅延の中央値15〜17 ms。縦ではタップ、ドラッグ、長押しも動作。2本指スクロールと長時間の使用は未確認 |
 | Pixel Tablet(エミュレーター、Android 15) | 2560×1600 | 動作 |
 | Pixel C(エミュレーター、Android 14) | 2560×1800 | 横・縦とも動作 |
 | 10.1インチ(エミュレーター、Android 14) | 1280×800 | 動作 |
