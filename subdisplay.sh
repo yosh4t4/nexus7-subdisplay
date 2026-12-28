@@ -47,18 +47,19 @@ case "${1:-}" in
       else echo "端末が複数つながっています。メニューで使う端末にチェックを付けるか、--device で指定してください:"; attached; fi; exit 1
     fi
     SDK=$("$ADB" -s "$SERIAL" shell getprop ro.build.version.sdk </dev/null | tr -d '\r'); [ "${SDK:-0}" -ge 30 ] || { echo "Android 11以降の端末が必要です"; exit 1; }
-    LAST="$DATA/top-${SERIAL//[^A-Za-z0-9._-]/_}"
     "$ADB" -s "$SERIAL" shell dumpsys package local.subdisplay 2>/dev/null | grep -q "versionCode=$APK_VERSION " || { [ -f "$APK" ] || ./android/build.sh; "$ADB" -s "$SERIAL" install --no-incremental -r "$APK"; } || exit 1
     drop_forwards; : > "$LOG"; printf '%s\n' "$SERIAL" > "$DATA/running"
     M="am start -W -n local.subdisplay/.MainActivity"
     if [ "$TOP" = detect ]; then
+      # Read before the app opens, because the app turns the screen itself.
+      NOW=$("$ADB" -s "$SERIAL" shell dumpsys window displays </dev/null 2>/dev/null | sed -n 's/.*mCurrentRotation=\(ROTATION_[0-9]*\).*/\1/p' | head -1)
       TOP=$("$ADB" -s "$SERIAL" shell "$M >/dev/null 2>&1; am broadcast -n local.subdisplay/.TopReceiver" 2>/dev/null | sed -n 's/.*data="\([a-z]*\)".*/\1/p')
       case "$TOP" in
         up|down|left|right) echo "端末の向き: 上端が $TOP" ;;
-        *) TOP=$(cat "$LAST" 2>/dev/null || echo auto); echo "端末が平らに置かれているため、前回の向き($TOP)で起動します" ;;
+        *) case "$NOW" in ROTATION_0) TOP=up ;; ROTATION_90) TOP=left ;; ROTATION_180) TOP=down ;; ROTATION_270) TOP=right ;; *) TOP=auto ;; esac
+           echo "端末が平らに置かれているため、今の画面の向き($TOP)で起動します" ;;
       esac
     fi
-    case "$TOP" in up|down|left|right) echo "$TOP" > "$LAST" ;; esac
     "$ADB" -s "$SERIAL" shell "$M --es top $TOP" >/dev/null 2>&1
     open -n --stdout "$LOG" --stderr "$LOG" "$APP" --args --adb "$ADB" --serial "$SERIAL" ${ARGS[@]+"${ARGS[@]}"}
     for _ in $(seq 60); do

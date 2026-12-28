@@ -55,7 +55,7 @@ The Mac has only one pointer, so a touch moves it to the tablet's display and it
 
 One device is used at a time. When several are attached, the menu lists them under the on/off item; the checked one is used.
 
-The direction is chosen at start and stays fixed. If the device lies flat, the previous direction is used. Some large devices do not let an app choose the direction; there the display follows the device instead, also while it is on.
+The direction is chosen at start and stays fixed. If the device lies flat, its screen's current direction is used. Some large devices do not let an app choose the direction; there the display follows the device instead, also while it is on.
 
 On-screen messages are in Japanese.
 
@@ -171,7 +171,7 @@ USBでつないだAndroidのタブレットやフォルダブルを、macOSの2�
 - **タッチ操作:** タブレットのタッチでMacを操作できるようにします([タッチ操作](#タッチ操作))。最初はオフです。
 - **状態の表示:** オンの間は、フレームレートと遅延を確認できます。
 - **アプリを終了:** 拡張画面がオンのときは、切ってから終了します。
-- 向きは起動時に決まり、使用中は固定されます。変えるときは、いったん切ってから入れ直します。平らに置いて起動したときは、前回の向きになります。アプリからの向きの指定を受け付けない大画面の端末では、使用中も端末の向きに従います。
+- 向きは起動時に決まり、使用中は固定されます。変えるときは、いったん切ってから入れ直します。平らに置いて起動したときは、そのときの画面の向きになります。アプリからの向きの指定を受け付けない大画面の端末では、使用中も端末の向きに従います。
 - ターミナルからの操作とも、状態がそろいます。
 - 起動用のスクリプトとタブレット用のアプリも中に入っているので、このフォルダがなくても動きます(Android SDKの `adb` は必要です)。
 - ログは `~/Library/Application Support/SubDisplay for Android/subdisplay.log` です。
