@@ -48,6 +48,7 @@ private const val PONG = 2
 private const val RELEASED = 3
 private const val RENDERED = 4
 private const val R_BYE = 5
+private const val TOUCH = 6 // seq = action, a = position, b = scroll distance; see TouchReader
 
 /** Receives H.264 tiles over an adb-forwarded local socket and shows them side by side (stacked in portrait). */
 class MainActivity : Activity() {
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
     root = FrameLayout(this).apply {
       setBackgroundColor(0xff000000.toInt())
       addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+      setOnTouchListener(TouchReader(this@MainActivity) { action, x, y, dx, dy -> send(TOUCH, action, pair(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)), pair(dx, dy)) })
     }
     setContentView(root)
     root.postDelayed(idle, IDLE_MS)
@@ -161,6 +163,9 @@ class MainActivity : Activity() {
       try { o.write(r.array()); o.flush() } catch (_: IOException) { out = null }
     }
   }
+
+  /** Two fractions of the screen in one number, in units of 1/65535. */
+  private fun pair(x: Float, y: Float) = ((x * 65535).toLong() shl 32) or ((y * 65535).toLong() and 0xffffffffL)
 
   private fun serve() {
     Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)

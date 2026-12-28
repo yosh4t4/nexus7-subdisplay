@@ -2,6 +2,7 @@
 // The display itself runs in a second instance of this app, started with --serial.
 #import "control.h"
 #import "run.h"
+#import "touch.h"
 #import <sys/sysctl.h>
 
 static BOOL isDisplay(pid_t pid) {
@@ -52,10 +53,24 @@ NSImage *barIcon(BOOL on) {
 - (void)menuNeedsUpdate:(NSMenu *)m {
   [m removeAllItems]; [m addItemWithTitle:[self state] action:nil keyEquivalent:@""].enabled = NO; [m addItem:NSMenuItem.separatorItem];
   NSMenuItem *t = [m addItemWithTitle:running(YES) ? @"拡張画面をオフにする" : @"拡張画面をオンにする" action:@selector(toggle) keyEquivalent:@""]; t.target = self; t.enabled = !_busy;
+  BOOL touch = [NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY], can = AXIsProcessTrusted();
+  NSMenuItem *u = [m addItemWithTitle:touch && !can ? @"タッチ操作(許可が必要です)…" : @"タッチ操作" action:@selector(toggleTouch) keyEquivalent:@""]; u.target = self; u.state = touch && can ? NSControlStateValueOn : NSControlStateValueOff;
   [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"アプリを終了" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
 }
 
 - (void)toggle { if (!_busy && !_ending) [self run:!running(YES) then:^(int st, NSString *out) { [self report:st output:out]; }]; }
+// The running display reads the setting at every touch, so nothing needs to be restarted.
+- (void)toggleTouch {
+  BOOL can = AXIsProcessTrusted(), on = [NSUserDefaults.standardUserDefaults boolForKey:TOUCH_KEY];
+  [NSUserDefaults.standardUserDefaults setBool:!(on && can) forKey:TOUCH_KEY]; if (can) return;
+  NSAlert *a = [NSAlert new]; a.messageText = @"「アクセシビリティ」の許可が必要です";
+  a.informativeText = @"タブレットのタッチでMacをクリックするために使います。設定で「SubDisplay for Nexus 7」をオンにしてください。許可がなくても、画面の表示はそのまま使えます。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
+  [a addButtonWithTitle:@"設定を開く"]; [a addButtonWithTitle:@"タッチ操作を使わない"];
+  [NSApp activateIgnoringOtherApps:YES];
+  if ([a runModal] != NSAlertFirstButtonReturn) { [NSUserDefaults.standardUserDefaults setBool:NO forKey:TOUCH_KEY]; return; }
+  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge id)kAXTrustedCheckOptionPrompt: @YES});  // adds the app to the list in the settings
+  [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
 - (void)run:(BOOL)on then:(void (^)(int, NSString *))then {
   _busy = YES; _turningOn = on; [self refresh];
   NSString *script = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"subdisplay.sh"];

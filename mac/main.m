@@ -11,9 +11,10 @@
 #import "h264_poc.h"
 #import "control.h"
 #import "run.h"
+#import "touch.h"
 
 enum { T_CONFIG = 1, T_FRAME = 2, T_PING = 3, T_BYE = 4 };               // Mac -> tablet
-enum { R_HELLO = 1, R_PONG = 2, R_RELEASED = 3, R_RENDERED = 4, R_BYE = 5 }; // tablet -> Mac
+enum { R_HELLO = 1, R_PONG = 2, R_RELEASED = 3, R_RENDERED = 4, R_BYE = 5, R_TOUCH = 6 }; // tablet -> Mac
 #pragma pack(push, 1)
 typedef struct { uint32_t len; uint8_t type, tile, key, pad; uint32_t seq; } MsgHdr;     // big endian
 typedef struct { uint32_t type, seq; uint64_t a, b; } Rec;                              // big endian
@@ -47,6 +48,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   uint32_t _seq, _acked; Trace _tr[RING];
   int64_t _off; uint64_t _bestRtt; NSMutableArray<NSNumber *> *_lat, *_latEnc, *_latNet, *_latDec, *_gaps; uint64_t _prevRender;
   int _rendered, _captured, _dropped; _Atomic uint64_t _bytes; uint64_t _statT0; uint32_t _firstReal;
+  Touch *_touch;
 }
 
 - (NSString *)arg:(NSString *)k def:(NSString *)d {
@@ -72,7 +74,7 @@ typedef struct { uint32_t seq; uint64_t cap, enc0, enc1; } Trace;
   _fps = MAX(10, MIN(60, [self arg:@"--fps" def:@"60"].intValue)); _mbps = MAX(2, MIN(40, [self arg:@"--mbps" def:@"20"].intValue));
   _noPoc = [a containsObject:@"--no-poc-rewrite"];
   _maxInflight = MAX(1, MIN(8, [self arg:@"--inflight" def:@"3"].intValue));
-  _mode = [self arg:@"--mode" def:nil]; _fd = -1; _port = 0;
+  _mode = [self arg:@"--mode" def:nil]; _fd = -1; _port = 0; _touch = [Touch new];
   _work = dispatch_queue_create("work", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
   _send = dispatch_queue_create("send", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
   [self resetStats];
@@ -312,8 +314,10 @@ static BOOL readAll(int fd, void *b, size_t n) { uint8_t *p = b; while (n) { ssi
   while (readAll(fd, &r, sizeof r)) {
     uint64_t t = nowNs(); uint32_t type = ntohl(r.type), seq = ntohl(r.seq); uint64_t a = ntohll(r.a), b = ntohll(r.b);
     if (type == R_BYE) { bye = YES; self->_closed = YES; break; }
+    if (type == R_TOUCH) { dispatch_async(dispatch_get_main_queue(), ^{ if (!self->_quitting && self->_vd) [self->_touch action:seq at:a by:b display:self->_vd.displayID]; }); continue; }
     dispatch_async(_work, ^{ [self record:type seq:seq a:a b:b at:t]; });
   }
+  dispatch_async(dispatch_get_main_queue(), ^{ [self->_touch lift]; });  // the finger may still have been down
   dispatch_sync(_work, ^{ self->_live = NO; self->_epoch++; }); shutdown(fd, SHUT_RDWR); dispatch_sync(_send, ^{ self->_fd = -1; close(fd); });
   say(@"tablet disconnected%@", bye ? @" (closed on tablet)" : @"");
   if (bye) dispatch_async(dispatch_get_main_queue(), ^{ [self quit:@"closed on tablet"]; });
@@ -371,7 +375,7 @@ static double pct(NSArray *a, double p) { if (!a.count) return 0; NSArray *s = [
   }
 }
 - (void)quit:(NSString *)why {
-  if (_quitting) return; _quitting = YES; say(@"stopping: %@", why);
+  if (_quitting) return; _quitting = YES; [_touch lift]; say(@"stopping: %@", why);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     dispatch_semaphore_t s = dispatch_semaphore_create(0);
     if (self->_stream) { [self->_stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(s); }]; dispatch_semaphore_wait(s, dispatch_time(0, 2 * NSEC_PER_SEC)); }

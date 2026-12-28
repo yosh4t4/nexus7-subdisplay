@@ -26,9 +26,23 @@ A Nexus 7 2013 Wi-Fi (`flo`, Android 13) connected by USB becomes a second macOS
 2. macOS asks for permission. Turn on **SubDisplay for Nexus 7** under System Settings → Privacy & Security → Screen & System Audio Recording.
 3. Run `./subdisplay.sh start` again. "Nexus 7" now appears in System Settings → Displays, where you can change its position and resolution.
 
-`./subdisplay.sh install` moves the built app, **SubDisplay for Nexus 7**, to the Applications folder. It contains the start script and the Android app, so it works without this folder (`adb` from the Android SDK is still needed). Opening it puts an icon in the menu bar; there is no window. Its menu turns the display on and off, shows the frame rate and latency, and quits the app, which also turns the display off. The tablet in the icon is filled while the display is on.
+`./subdisplay.sh install` moves the built app, **SubDisplay for Nexus 7**, to the Applications folder. It contains the start script and the Android app, so it works without this folder (`adb` from the Android SDK is still needed). Opening it puts an icon in the menu bar; there is no window. Its menu turns the display and [touch input](#touch) on and off, shows the frame rate and latency, and quits the app, which also turns the display off. The tablet in the icon is filled while the display is on.
 
-From the Terminal:
+### Touch
+
+Touch input is off until you turn it on: choose **タッチ操作** (touch input) in the menu bar menu, then turn on **SubDisplay for Nexus 7** under System Settings → Privacy & Security → Accessibility. If the app is not in that list, add it with the + button. If taps still do nothing, turn the display off and on again. The display works without this permission.
+
+| On the tablet | On the Mac |
+|---|---|
+| Tap | Click (tap twice for a double click) |
+| Move one finger | Drag |
+| Move two fingers | Scroll |
+| Long press | Right click |
+
+The Mac has only one pointer, so a touch moves it to the tablet's display and it stays there.
+
+### Terminal
+
 
 | Action | Command |
 |---|---|
@@ -44,7 +58,8 @@ On-screen messages are in Japanese.
 
 Other options for `start`: `--fps 30`, `--mbps 10`, `--mode 960x600`, `--tiles 1` (one 1728×1080 stream), `--inflight N`, `--pattern` (test pattern; needs no screen recording permission).
 
-- **After rebuilding the Mac app**, the permission stops working because the signature changes. Run `tccutil reset ScreenCapture local.nexus.subdisplay`, start again, and turn the switch back on. Toggling the switch alone does not fix it.
+- **After rebuilding the Mac app**, the permissions stop working because the signature changes. Run `tccutil reset ScreenCapture local.nexus.subdisplay` (and `tccutil reset Accessibility local.nexus.subdisplay` if you use touch), start again, and turn the switches back on. Toggling a switch alone does not fix it.
+- **After changing the Android app**, install it yourself with `adb install --no-incremental -r android/build/subdisplay.apk`. An app that is already on the tablet is not updated automatically.
 - Stopping removes the virtual display and the `adb forward`. If the Mac app was force-killed, run `stop` to clear the forward.
 - Constant charging wears old batteries. Unplug the tablet when you are not using it.
 
@@ -64,6 +79,7 @@ It is built on what the two systems provide. The only library added is Kotlin's 
 | Android | **`MediaCodec`** | Decodes H.264 with the hardware decoder |
 | Android | `SurfaceView` | Shows the picture with few extra copies |
 | Android | Accelerometer | Tells which way the tablet is held at start |
+| Mac | `CGEventPost` | Turns touches into mouse events |
 
 `CGVirtualDisplay` is a private API, so a macOS update may break it.
 
@@ -80,8 +96,13 @@ It is built on what the two systems provide. The only library added is Kotlin's 
 - Only the virtual display is captured, not the Mac's other screens.
 - The Mac app runs only an `adb` signed by Google, and the programs it starts do not inherit its screen recording permission.
 - Other apps on the tablet cannot take screenshots or recordings of the picture.
+- Touch input is optional and off by default. The Mac turns touches only into clicks, drags and scrolling, only inside the virtual display, and never into key presses. If the connection ends while a finger is down, the button is released.
 
-Remaining risks: malware already running on the Mac could still redirect the virtual display's picture, and the Mac does not check that the receiving app on the tablet is the genuine one. The picture is shown even while the tablet is locked. A tablet with an unlocked bootloader and USB debugging is hard to protect if lost, so do not keep important accounts on it.
+Remaining risks: malware already running on the Mac could still redirect the virtual display's picture, and the Mac does not check that the receiving app on the tablet is the genuine one. The picture is shown even while the tablet is locked.
+
+**Touch input adds a risk:** while it is on, whatever is at the tablet end of the connection can click in the windows on the virtual display. That includes a fake receiving app, malware on the Mac that takes over the connection, and anyone holding the tablet, even while it is locked. Clicks can do a lot, for example confirm a dialog, and the pointer events are not limited to one app. The Accessibility permission itself also allows more than this app uses it for. Turn touch input off when you do not need it.
+
+A tablet with an unlocked bootloader and USB debugging is hard to protect if lost, so do not keep important accounts on it.
 
 ## Measured performance
 
@@ -92,11 +113,11 @@ Remaining risks: malware already running on the Mac could still redirect the vir
 | Landscape | 47–50 fps | 85–87 ms | 98–100 ms |
 | Portrait | 54 fps | 82 ms | 94–96 ms |
 
-Latency runs from the Mac's screen update to the end of rendering on the tablet (`OnFrameRendered`). It does not include the panel's response time.
+Latency runs from the Mac's screen update to the end of rendering on the tablet (`OnFrameRendered`). It does not include the panel's response time. Dragging on the tablet did not change these numbers (53 fps, 84–85 ms in landscape).
 
 ## Not supported
 
-Touch input, audio, Wi-Fi, and switching between portrait and landscape while running.
+Keyboard input, pinch and other gestures, momentum scrolling, audio, Wi-Fi, and switching between portrait and landscape while running.
 
 ## License
 
@@ -126,6 +147,7 @@ USBでつないだ Nexus 7 2013 (`flo`、Android 13) を、macOSの2枚目の画
 アプリを開くと、メニューバーにアイコンが出ます。ウインドウはありません。クリックするとメニューが開きます。
 
 - **拡張画面をオン/オフにする:** オンにすると、そのときのタブレットの向きで始まります。オンの間は、アイコンのタブレットが塗りつぶしになります。
+- **タッチ操作:** タブレットのタッチでMacを操作できるようにします([タッチ操作](#タッチ操作))。最初はオフです。
 - **状態の表示:** オンの間は、フレームレートと遅延を確認できます。
 - **アプリを終了:** 拡張画面がオンのときは、切ってから終了します。
 - 向きは起動時に決まり、使用中は固定されます。変えるときは、いったん切ってから入れ直します。平らに置いて起動したときは、前回の向きになります。
@@ -133,12 +155,26 @@ USBでつないだ Nexus 7 2013 (`flo`、Android 13) を、macOSの2枚目の画
 - 起動用のスクリプトとタブレット用のアプリも中に入っているので、このフォルダがなくても動きます(Android SDKの `adb` は必要です)。
 - ログは `~/Library/Application Support/SubDisplay/subdisplay.log` です。
 
+### タッチ操作
+
+メニューの「タッチ操作」を選び、「システム設定 → プライバシーとセキュリティ → アクセシビリティ」で **SubDisplay for Nexus 7** をオンにします。一覧にないときは「+」で追加します。タップしても反応しないときは、拡張画面をいったん切ってから入れ直してください。許可がなくても、画面の表示は使えます。
+
+| タブレット | Mac |
+|---|---|
+| タップ | クリック(続けて2回でダブルクリック) |
+| 1本指で動かす | ドラッグ |
+| 2本指で動かす | スクロール |
+| 長押し | 右クリック |
+
+Macのポインターは1つなので、触れるとポインターが拡張画面に移り、そのまま残ります。
+
 ### 許可が効かなくなったとき
 
-Macアプリを作り直すと署名が変わり、設定ではオンなのに画面収録の許可が効かなくなります。次を実行してからもう一度起動し、設定で **SubDisplay for Nexus 7** をオンにして、再度起動します。設定のスイッチをオフ・オンするだけでは直りません。
+Macアプリを作り直すと署名が変わり、設定ではオンなのに許可が効かなくなります。次を実行してからもう一度起動し、設定で **SubDisplay for Nexus 7** をオンにして、再度起動します。2行目はタッチ操作を使う場合だけ必要です。設定のスイッチをオフ・オンするだけでは直りません。
 
 ```bash
 tccutil reset ScreenCapture local.nexus.subdisplay
+tccutil reset Accessibility local.nexus.subdisplay
 ```
 
 ## ターミナルからの使い方
@@ -157,6 +193,7 @@ tccutil reset ScreenCapture local.nexus.subdisplay
 - 画面の位置と解像度は「システム設定 → ディスプレイ」の「Nexus 7」で変えられます。初期値は横1280×800、縦800×1280(どちらも2倍精細)で、変更は向きごとに記憶します。
 - 終了すると仮想ディスプレイと `adb forward` は消えます。Mac側を強制終了したときは `stop` で転送設定を消してください。
 - `build` でMac側を作り直した後は、[許可が効かなくなったとき](#許可が効かなくなったとき)の手順が必要です。
+- タブレットのアプリは、入っていると自動では更新されません。作り直した後は `adb install --no-incremental -r android/build/subdisplay.apk` で入れてください。
 - 常時の給電は古い電池の負担になります。使わないときはケーブルを抜いてください。
 
 `start` の後ろに付けられるもの: `--fps 30`、`--mbps 10`、`--mode 960x600`、`--tiles 1`(1728×1080の1本送信)、`--inflight N`、`--pattern`(テスト画像。画面収録の許可は不要)。
@@ -181,6 +218,7 @@ OS標準の機能だけで作っています。外部のライブラリは、And
 | Android | **`MediaCodec`** | ハードウェアデコーダーでH.264を映像に戻す |
 | Android | `SurfaceView` | 映像を余分なコピーを減らして表示する |
 | Android | 加速度センサー | 起動時のタブレットの向きを判別する |
+| Mac | `CGEventPost` | タッチをマウスの操作に変える |
 
 `CGVirtualDisplay` は非公開APIです。macOSの更新で動かなくなる可能性があります。
 
@@ -197,8 +235,13 @@ OS標準の機能だけで作っています。外部のライブラリは、And
 - 取り込むのは仮想ディスプレイだけで、Macのほかの画面は対象外です。
 - Macアプリが実行する `adb` は、Googleの署名が付いたものだけです。アプリが起動するプログラムに、画面収録の許可は引き継がれません。
 - タブレットのほかのアプリは、映像のスクリーンショットや録画ができません。
+- タッチ操作は任意で、最初はオフです。Mac側はタッチをクリック・ドラッグ・スクロールだけに変え、範囲は仮想ディスプレイの中に限り、キー入力は送りません。指を置いたまま接続が切れたときは、ボタンを離します。
 
-残るリスク: Macですでに動いている不正なプログラムは、仮想ディスプレイの映像の送り先を変えられる可能性があります。また、受信側が本物のアプリかどうかは確かめていません。タブレットがロック中でも画面は表示されます。ブートローダーがアンロック済みでUSBデバッグが有効な端末は、紛失すると守りにくいため、大事なアカウントは入れないでください。
+残るリスク: Macですでに動いている不正なプログラムは、仮想ディスプレイの映像の送り先を変えられる可能性があります。また、受信側が本物のアプリかどうかは確かめていません。タブレットがロック中でも画面は表示されます。
+
+**タッチ操作で増えるリスク:** オンの間は、接続のタブレット側にいる相手が、仮想ディスプレイ上のウインドウをクリックできます。偽の受信アプリ、接続を乗っ取ったMac上の不正なプログラム、タブレットを手にした人(ロック中でも)が当てはまります。確認ダイアログの承認など、クリックだけでもできることは多く、対象のアプリも限定していません。また、アクセシビリティの許可そのものは、このアプリが使う範囲より広い操作を認めるものです。使わないときはタッチ操作をオフにしてください。
+
+ブートローダーがアンロック済みでUSBデバッグが有効な端末は、紛失すると守りにくいため、大事なアカウントは入れないでください。
 
 ## 実測(2026-12-28、M5 Mac、USB 2.0)
 
@@ -208,11 +251,11 @@ OS標準の機能だけで作っています。外部のライブラリは、And
 | 縦表示で文字と帯が動くウィンドウ | 54 | 82 ms | 94〜96 ms |
 | ほぼ静止した画面 | 変化時のみ | 80〜125 ms | 〜166 ms |
 
-遅延は、Macの画面が更新された時刻からタブレットの表示処理が完了した時刻(`OnFrameRendered`)までで、液晶の応答は含みません。
+遅延は、Macの画面が更新された時刻からタブレットの表示処理が完了した時刻(`OnFrameRendered`)までで、液晶の応答は含みません。タブレットでドラッグしている間も、横表示で53 fps・84〜85 msと変わりませんでした。
 
 ## 未対応
 
-タッチ操作、音声、Wi-Fi接続、使用中の縦横の自動切り替え(起動時の向きに固定)。
+キー入力、ピンチなどほかのジェスチャー、慣性スクロール、音声、Wi-Fi接続、使用中の縦横の自動切り替え(起動時の向きに固定)。
 
 ## ライセンス
 
