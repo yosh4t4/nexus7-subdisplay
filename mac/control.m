@@ -1,0 +1,122 @@
+// The menu bar icon. Its menu turns the display on and off (subdisplay.sh start / stop).
+// The display itself runs in a second instance of this app, started with --serial.
+#import "control.h"
+#import "run.h"
+#import <sys/sysctl.h>
+
+static BOOL isDisplay(pid_t pid) {
+  int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid}; size_t n = 0; if (sysctl(mib, 3, NULL, &n, NULL, 0) || !n) return NO;
+  NSMutableData *d = [NSMutableData dataWithLength:n]; if (sysctl(mib, 3, d.mutableBytes, &n, NULL, 0)) return NO;
+  return memmem(d.bytes, n, "\0--serial", 10) != NULL;
+}
+static BOOL running(BOOL display) {
+  for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier])
+    if (a.processIdentifier != getpid() && !a.terminated && isDisplay(a.processIdentifier) == display) return YES;
+  return NO;
+}
+void openControl(void) {
+  if (running(NO)) return;
+  NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration]; c.createsNewApplicationInstance = YES; c.activates = NO;
+  [NSWorkspace.sharedWorkspace openApplicationAtURL:NSBundle.mainBundle.bundleURL configuration:c completionHandler:nil];
+}
+
+// A Mac display with a tablet in front of it, like the app icon; the tablet is filled while the display is on.
+NSImage *barIcon(BOOL on) {
+  NSImage *i = [NSImage imageWithSize:NSMakeSize(22, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+    NSBezierPath *(^box)(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat x, CGFloat y, CGFloat w, CGFloat h, CGFloat c) { return [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y, w, h) xRadius:c yRadius:c]; };
+    [NSColor.blackColor set];
+    NSBezierPath *mac = box(1.7, 4.7, 15.6, 10.1, 1.8); mac.lineWidth = 1.4; [mac stroke];
+    [box(4.6, 1, 6.2, 1.4, .7) fill]; NSRectFill(NSMakeRect(6.8, 2, 1.8, 2.5));
+    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationClear; [box(11.6, -.4, 10.4, 12.4, 2.6) fill];  // a gap around the tablet
+    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationSourceOver;
+    if (on) [box(13, 1, 7.6, 9.6, 1.7) fill]; else { NSBezierPath *t = box(13.7, 1.7, 6.2, 8.2, 1.3); t.lineWidth = 1.4; [t stroke]; }
+    return YES;
+  }];
+  i.template = YES; i.accessibilityDescription = @"Nexus 7の拡張画面"; return i;
+}
+
+@interface Control () <NSMenuDelegate>
+@end
+@implementation Control { NSStatusItem *_item; dispatch_source_t _term; BOOL _busy, _turningOn, _ending; }
+
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+  if (running(NO)) exit(0);  // one icon is enough
+  _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+  NSMenu *m = [NSMenu new]; m.autoenablesItems = NO; m.delegate = self; _item.menu = m;
+  signal(SIGTERM, SIG_IGN); _term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(_term, ^{ [NSApp terminate:nil]; }); dispatch_resume(_term);
+  [self refresh];
+  [NSRunLoop.mainRunLoop addTimer:[NSTimer timerWithTimeInterval:1 target:self selector:@selector(refresh) userInfo:nil repeats:YES] forMode:NSRunLoopCommonModes];  // also while the menu is open
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)m {
+  [m removeAllItems]; [m addItemWithTitle:[self state] action:nil keyEquivalent:@""].enabled = NO; [m addItem:NSMenuItem.separatorItem];
+  NSMenuItem *t = [m addItemWithTitle:running(YES) ? @"拡張画面をオフにする" : @"拡張画面をオンにする" action:@selector(toggle) keyEquivalent:@""]; t.target = self; t.enabled = !_busy;
+  [m addItem:NSMenuItem.separatorItem]; [m addItemWithTitle:@"アプリを終了" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
+}
+
+- (void)toggle { if (!_busy && !_ending) [self run:!running(YES) then:^(int st, NSString *out) { [self report:st output:out]; }]; }
+- (void)run:(BOOL)on then:(void (^)(int, NSString *))then {
+  _busy = YES; _turningOn = on; [self refresh];
+  NSString *script = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"subdisplay.sh"];
+  // The output goes to a file: a pipe would stay open for as long as an adb server started by the script lives.
+  NSString *log = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"subdisplay-control-%d.txt", getpid()]];
+  [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:nil]; NSFileHandle *f = [NSFileHandle fileHandleForWritingAtPath:log];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    int st = runDisclaimed(@"/bin/bash", @[script, on ? @"start" : @"stop"], f.fileDescriptor); [f closeFile];
+    NSString *out = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @""; [NSFileManager.defaultManager removeItemAtPath:log error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{ self->_busy = NO; [self refresh]; then(st, out); });
+  });
+}
+- (void)report:(int)st output:(NSString *)out {  // subdisplay.sh: 0 ok, 2 needs permission, 3 already running
+  if (st == 0 || st == 3 || _ending) return;
+  NSAlert *a = [NSAlert new]; BOOL permission = _turningOn && st == 2;
+  if (permission) {
+    a.messageText = @"「画面収録」の許可が必要です";
+    a.informativeText = @"設定で「SubDisplay for Nexus 7」をオンにしてから、もう一度メニューバーのアイコンから拡張画面をオンにしてください。\n\nオンなのに表示されるときは、READMEの「許可が効かなくなったとき」をご覧ください。";
+    [a addButtonWithTitle:@"設定を開く"]; [a addButtonWithTitle:@"閉じる"];
+  } else {
+    out = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    a.messageText = _turningOn ? @"拡張画面をオンにできませんでした" : @"拡張画面をオフにできませんでした";
+    a.informativeText = out.length > 400 ? [@"…" stringByAppendingString:[out substringFromIndex:out.length - 400]] : out;
+  }
+  [NSApp activateIgnoringOtherApps:YES];
+  if ([a runModal] == NSAlertFirstButtonReturn && permission) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
+}
+
+- (void)refresh {
+  if (_ending) return;
+  BOOL on = running(YES);
+  _item.button.image = barIcon(on);
+  _item.button.appearsDisabled = _busy; _item.menu.itemArray.firstObject.title = [self state]; _item.button.accessibilityValue = on ? @"オン" : @"オフ";
+}
+- (NSString *)state {
+  if (_busy) return _turningOn ? @"起動しています…" : @"終了しています…";
+  return running(YES) ? [@"拡張画面: オン・" stringByAppendingString:[self performance]] : @"拡張画面: オフ";
+}
+- (NSString *)performance {  // from the end of the log of the running display
+  NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/SubDisplay/subdisplay.log"]; NSFileHandle *f = [NSFileHandle fileHandleForReadingAtPath:path];
+  unsigned long long n = [f seekToEndOfFile]; [f seekToFileOffset:n > 8192 ? n - 8192 : 0];
+  NSString *s = [[NSString alloc] initWithData:[f readDataToEndOfFile] ?: NSData.data encoding:NSISOLatin1StringEncoding] ?: @""; [f closeFile];
+  NSRange up = [s rangeOfString:@"tablet connected" options:NSBackwardsSearch], down = [s rangeOfString:@"tablet disconnected" options:NSBackwardsSearch];
+  if (down.location != NSNotFound && (up.location == NSNotFound || up.location < down.location)) return @"接続し直しています…";
+  NSRange st = [s rangeOfString:@"STAT shown=" options:NSBackwardsSearch]; NSDate *m = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate;
+  if (st.location == NSNotFound || -m.timeIntervalSinceNow > 8) return @"画面の変化なし";
+  double fps = 0, ms = 0; NSString *l = [s substringFromIndex:st.location]; sscanf(l.UTF8String, "STAT shown=%lf", &fps);
+  NSRange p = [l rangeOfString:@"p50="]; if (p.location != NSNotFound) ms = [l substringFromIndex:NSMaxRange(p)].doubleValue;
+  return [NSString stringWithFormat:@"%.0f fps・遅延 %.0f ms", fps, ms];
+}
+
+// Turns the display off first, since nothing would be left to control it. macOS 27 relaunches an app that ends while its
+// menu bar item is still up, so the item goes before the app does.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
+  if (_ending) return NSTerminateLater;
+  void (^end)(void) = ^{
+    self->_ending = YES; [NSStatusBar.systemStatusBar removeStatusItem:self->_item]; self->_item = nil;
+    dispatch_after(dispatch_time(0, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ exit(0); });
+  };
+  if (_busy) return NSTerminateCancel;
+  if (running(YES)) [self run:NO then:^(int st, NSString *out) { end(); }]; else end();
+  return NSTerminateCancel;  // end() exits when everything is down
+}
+@end

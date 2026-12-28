@@ -1,0 +1,221 @@
+# Use a Nexus 7 (2013) as an extended display for your Mac
+
+**[日本語](#日本語)** — Nexus 7 (2013) を、USBでつないでMacの拡張ディスプレイ(ミラーではない2枚目の画面)にします。
+
+A Nexus 7 2013 Wi-Fi (`flo`, Android 13) connected by USB becomes a second macOS display, in any of four directions. Both the Mac host and the Android receiver are written from scratch; no third-party apps are needed.
+
+> [!NOTE]
+> This is an **unofficial** personal project. It is not affiliated with or endorsed by Google or Apple. It comes with no warranty and no support; use it at your own risk.
+>
+> - It relies on a private macOS API (`CGVirtualDisplay`), so a macOS update may break it.
+> - It has only been tested with one Nexus 7 2013 Wi-Fi running an unofficial LineageOS 20 build and one Apple Silicon Mac.
+> - Most of the code was written with AI (Claude).
+
+## Requirements
+
+- Apple Silicon Mac (tested on macOS 27.3.1) with Xcode and JDK 17
+- Android Studio, for its Kotlin compiler (or set `KOTLINC` to another `kotlinc`)
+- Android SDK: platform-tools, build-tools 36.0.0, platform android-33
+- A Nexus 7 2013 Wi-Fi with USB debugging allowed for this Mac
+
+`android/build.sh` signs the APK with Android's standard debug keystore (`~/.android/debug.keystore`), which Android Studio normally creates the first time it builds an app.
+
+## Getting started
+
+1. Connect the tablet and run `./subdisplay.sh build`, `./subdisplay.sh install`, then `./subdisplay.sh start`. The Android app is installed automatically the first time.
+2. macOS asks for permission. Turn on **SubDisplay for Nexus 7** under System Settings → Privacy & Security → Screen & System Audio Recording.
+3. Run `./subdisplay.sh start` again. "Nexus 7" now appears in System Settings → Displays, where you can change its position and resolution.
+
+`./subdisplay.sh install` moves the built app, **SubDisplay for Nexus 7**, to the Applications folder. It contains the start script and the Android app, so it works without this folder (`adb` from the Android SDK is still needed). Opening it puts an icon in the menu bar; there is no window. Its menu turns the display on and off, shows the frame rate and latency, and quits the app, which also turns the display off. The tablet in the icon is filled while the display is on.
+
+From the Terminal:
+
+| Action | Command |
+|---|---|
+| Start the way the tablet is held now | `./subdisplay.sh start` |
+| Start in portrait (the sensor picks which end is up) | `./subdisplay.sh start --portrait` |
+| Start in a fixed direction | `./subdisplay.sh start --top up` (`up` / `down` / `left` / `right`: where the tablet's top edge, the camera side, points) |
+| Stop | `./subdisplay.sh stop`, the menu bar icon, or Home on the tablet |
+| Status | `./subdisplay.sh status` |
+
+The direction is chosen at start and stays fixed. If the tablet lies flat, the previous direction is used.
+
+On-screen messages are in Japanese.
+
+Other options for `start`: `--fps 30`, `--mbps 10`, `--mode 960x600`, `--tiles 1` (one 1728×1080 stream), `--inflight N`, `--pattern` (test pattern; needs no screen recording permission).
+
+- **After rebuilding the Mac app**, the permission stops working because the signature changes. Run `tccutil reset ScreenCapture local.nexus.subdisplay`, start again, and turn the switch back on. Toggling the switch alone does not fix it.
+- Stopping removes the virtual display and the `adb forward`. If the Mac app was force-killed, run `stop` to clear the forward.
+- Constant charging wears old batteries. Unplug the tablet when you are not using it.
+
+## How it works
+
+Virtual display (`CGVirtualDisplay`) → ScreenCaptureKit → VideoToolbox (H.264) → `adb forward` → MediaCodec → SurfaceView
+
+It is built on what the two systems provide. The only library added is Kotlin's standard library in the Android app.
+
+| Where | Technology | Role |
+|---|---|---|
+| Mac (Objective-C) | **`CGVirtualDisplay`** | Creates the virtual display, which is what makes this an extended display and not a mirror |
+| Mac | ScreenCaptureKit | Captures the virtual display |
+| Mac | VideoToolbox | Compresses the picture to H.264 in hardware with low latency |
+| Link | `adb forward` | Carries the data over the USB cable, without Wi-Fi; a round trip takes about 1 ms |
+| Android (Kotlin) | `LocalServerSocket` | Receives the data from the Mac |
+| Android | **`MediaCodec`** | Decodes H.264 with the hardware decoder |
+| Android | `SurfaceView` | Shows the picture with few extra copies |
+| Android | Accelerometer | Tells which way the tablet is held at start |
+
+`CGVirtualDisplay` is a private API, so a macOS update may break it.
+
+### What made it work
+
+- **Two streams:** The tablet's hardware decoder is limited to 1920×1088, so the 1920×1200 picture is sent at full resolution as two streams (two 960×1200 halves in landscape, two 1200×960 halves in portrait) and shown only when both halves are ready.
+- **Less buffering in the decoder:** With an ordinary stream this decoder holds back three frames. Limiting the encoder to one reference frame, rewriting the stream to picture order count type 2 (`mac/h264_poc.h`) and appending an access unit delimiter reduce that to one. Repeating the last picture pushes out the final frame.
+- Setting `KEY_LOW_LATENCY` makes `configure()` fail on this decoder.
+- **No unwanted relaunch:** macOS 27 may relaunch an app that exits while its menu bar item is still up, so the item is removed first.
+
+## Security
+
+- The picture travels only over the USB cable and is never written to a file. The Android app has no internet permission and accepts connections only through adb.
+- Only the virtual display is captured, not the Mac's other screens.
+- The Mac app runs only an `adb` signed by Google, and the programs it starts do not inherit its screen recording permission.
+- Other apps on the tablet cannot take screenshots or recordings of the picture.
+
+Remaining risks: malware already running on the Mac could still redirect the virtual display's picture, and the Mac does not check that the receiving app on the tablet is the genuine one. The picture is shown even while the tablet is locked. A tablet with an unlocked bootloader and USB debugging is hard to protect if lost, so do not keep important accounts on it.
+
+## Measured performance
+
+2026-12-28, M5 Mac, USB 2.0, a window with moving text and a moving bar:
+
+| Orientation | Frame rate | Median latency | 95th percentile |
+|---|---|---|---|
+| Landscape | 47–50 fps | 85–87 ms | 98–100 ms |
+| Portrait | 54 fps | 82 ms | 94–96 ms |
+
+Latency runs from the Mac's screen update to the end of rendering on the tablet (`OnFrameRendered`). It does not include the panel's response time.
+
+## Not supported
+
+Touch input, audio, Wi-Fi, and switching between portrait and landscape while running.
+
+## License
+
+[MIT License](LICENSE). Nexus and Android are trademarks of Google LLC. Mac and macOS are trademarks of Apple Inc. They are used only to identify compatible devices.
+
+---
+
+# 日本語
+
+USBでつないだ Nexus 7 2013 (`flo`、Android 13) を、macOSの2枚目の画面として使います。Mac側・タブレット側とも自作で、第三者のアプリは使いません。
+
+> [!NOTE]
+> 個人が自分用に作った**非公式**のソフトウェアです。GoogleおよびAppleとは関係がなく、承認も受けていません。動作の保証やサポートはなく、利用は自己責任でお願いします。
+>
+> - macOSの非公開API(`CGVirtualDisplay`)を使っているため、macOSの更新で動かなくなる可能性があります。
+> - 確認した環境は、LineageOS 20(非公式ビルド)を入れた Nexus 7 2013 Wi-Fi 1台と、Apple Silicon Mac 1台だけです。
+> - コードの大部分は、AI(Claude)を使って書いています。
+
+## Macアプリでの操作
+
+次を実行すると、**SubDisplay for Nexus 7** を作ってアプリフォルダに入れます。
+
+```bash
+./subdisplay.sh build && ./subdisplay.sh install
+```
+
+アプリを開くと、メニューバーにアイコンが出ます。ウインドウはありません。クリックするとメニューが開きます。
+
+- **拡張画面をオン/オフにする:** オンにすると、そのときのタブレットの向きで始まります。オンの間は、アイコンのタブレットが塗りつぶしになります。
+- **状態の表示:** オンの間は、フレームレートと遅延を確認できます。
+- **アプリを終了:** 拡張画面がオンのときは、切ってから終了します。
+- 向きは起動時に決まり、使用中は固定されます。変えるときは、いったん切ってから入れ直します。平らに置いて起動したときは、前回の向きになります。
+- ターミナルからの操作とも、状態がそろいます。
+- 起動用のスクリプトとタブレット用のアプリも中に入っているので、このフォルダがなくても動きます(Android SDKの `adb` は必要です)。
+- ログは `~/Library/Application Support/SubDisplay/subdisplay.log` です。
+
+### 許可が効かなくなったとき
+
+Macアプリを作り直すと署名が変わり、設定ではオンなのに画面収録の許可が効かなくなります。次を実行してからもう一度起動し、設定で **SubDisplay for Nexus 7** をオンにして、再度起動します。設定のスイッチをオフ・オンするだけでは直りません。
+
+```bash
+tccutil reset ScreenCapture local.nexus.subdisplay
+```
+
+## ターミナルからの使い方
+
+| 操作 | コマンド |
+|---|---|
+| 起動(今の向き) | `./subdisplay.sh start` |
+| 起動(縦。上下はセンサーで決まる) | `./subdisplay.sh start --portrait` |
+| 向きを指定して起動 | `./subdisplay.sh start --top up`(`up` / `down` / `left` / `right`。上端=カメラがある側が向く方向) |
+| 終了 | `./subdisplay.sh stop`(メニューバーのアイコンのメニュー、またはタブレットのHome/戻るでも可) |
+| 状態 | `./subdisplay.sh status` |
+| ビルド | `./subdisplay.sh build` |
+| アプリフォルダに入れる | `./subdisplay.sh install`(入っているときは置き換え。以後はこちらが使われます) |
+
+- 初回は「システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音」で **SubDisplay for Nexus 7** をオンにします。
+- 画面の位置と解像度は「システム設定 → ディスプレイ」の「Nexus 7」で変えられます。初期値は横1280×800、縦800×1280(どちらも2倍精細)で、変更は向きごとに記憶します。
+- 終了すると仮想ディスプレイと `adb forward` は消えます。Mac側を強制終了したときは `stop` で転送設定を消してください。
+- `build` でMac側を作り直した後は、[許可が効かなくなったとき](#許可が効かなくなったとき)の手順が必要です。
+- 常時の給電は古い電池の負担になります。使わないときはケーブルを抜いてください。
+
+`start` の後ろに付けられるもの: `--fps 30`、`--mbps 10`、`--mode 960x600`、`--tiles 1`(1728×1080の1本送信)、`--inflight N`、`--pattern`(テスト画像。画面収録の許可は不要)。
+
+## 必要なもの
+
+Apple Silicon Mac(macOS 27.3.1で確認)、Xcode、JDK 17、Android Studio(Kotlinコンパイラを使用)、Android SDK(platform-tools、build-tools 36.0.0、platform android-33)、USBデバッグを許可した Nexus 7。
+
+## 仕組み
+
+仮想ディスプレイ(`CGVirtualDisplay`)→ ScreenCaptureKit → VideoToolbox(H.264)→ `adb forward` → MediaCodec → SurfaceView
+
+OS標準の機能だけで作っています。外部のライブラリは、Android側に入るKotlinの標準ライブラリだけです。
+
+| 場所 | 技術 | 役割 |
+|---|---|---|
+| Mac(Objective-C) | **`CGVirtualDisplay`** | 仮想ディスプレイを作る。ミラーではない拡張画面になるのはこれのおかげ |
+| Mac | ScreenCaptureKit | 仮想ディスプレイの映像を取り込む |
+| Mac | VideoToolbox | 映像をH.264に低遅延で圧縮する(ハードウェア処理) |
+| 接続 | `adb forward` | USBケーブル越しに通信する。Wi-Fiは使わず、往復は約1 ms |
+| Android(Kotlin) | `LocalServerSocket` | Macからのデータを受け取る |
+| Android | **`MediaCodec`** | ハードウェアデコーダーでH.264を映像に戻す |
+| Android | `SurfaceView` | 映像を余分なコピーを減らして表示する |
+| Android | 加速度センサー | 起動時のタブレットの向きを判別する |
+
+`CGVirtualDisplay` は非公開APIです。macOSの更新で動かなくなる可能性があります。
+
+### 工夫したところ
+
+- **画面を2分割して送る:** 端末のデコーダーの上限が1920×1088のため、横は960×1200の左右2本、縦は1200×960の上下2本に分けて等倍で送り、両方そろってから表示します。
+- **デコーダーの溜め込みを減らす:** このデコーダーは標準のストリームだと3フレーム保留します。参照フレームを1枚に制限し、POC type 2への書き換え(`mac/h264_poc.h`)と末尾のAUDで1フレームに減らし、最後の1枚は同じ画像の再送で押し出します。
+- **勝手な再起動を防ぐ:** macOS 27は、メニューバーのアイコンを残したまま終了したアプリを起動し直すことがあります。そのため、アイコンを外してから終了します。
+- `KEY_LOW_LATENCY` を指定すると、このデコーダーは `configure()` に失敗します。
+
+## セキュリティ
+
+- 映像はUSBケーブルだけを通り、ファイルには残しません。タブレットのアプリはインターネットの権限を持たず、adb経由の接続だけを受け付けます。
+- 取り込むのは仮想ディスプレイだけで、Macのほかの画面は対象外です。
+- Macアプリが実行する `adb` は、Googleの署名が付いたものだけです。アプリが起動するプログラムに、画面収録の許可は引き継がれません。
+- タブレットのほかのアプリは、映像のスクリーンショットや録画ができません。
+
+残るリスク: Macですでに動いている不正なプログラムは、仮想ディスプレイの映像の送り先を変えられる可能性があります。また、受信側が本物のアプリかどうかは確かめていません。タブレットがロック中でも画面は表示されます。ブートローダーがアンロック済みでUSBデバッグが有効な端末は、紛失すると守りにくいため、大事なアカウントは入れないでください。
+
+## 実測(2026-12-28、M5 Mac、USB 2.0)
+
+| 条件 | fps | 遅延 中央値 | 遅延 95% |
+|---|---|---|---|
+| 横表示で文字と帯が動くウィンドウ | 47〜50 | 85〜87 ms | 98〜100 ms |
+| 縦表示で文字と帯が動くウィンドウ | 54 | 82 ms | 94〜96 ms |
+| ほぼ静止した画面 | 変化時のみ | 80〜125 ms | 〜166 ms |
+
+遅延は、Macの画面が更新された時刻からタブレットの表示処理が完了した時刻(`OnFrameRendered`)までで、液晶の応答は含みません。
+
+## 未対応
+
+タッチ操作、音声、Wi-Fi接続、使用中の縦横の自動切り替え(起動時の向きに固定)。
+
+## ライセンス
+
+[MIT License](LICENSE)
+
+Nexus と Android は Google LLC の商標、Mac と macOS は Apple Inc. の商標です。対応機種を示すためだけに使っています。
